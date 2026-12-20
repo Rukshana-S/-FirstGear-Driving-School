@@ -30,10 +30,10 @@ import {
 import type { PrimaryInstructorAssignment } from '../data/learnerPreferencesStore';
 import { getApprovedInstructorLeaveForDate } from '../data/leaveStore';
 import {
-  MOCK_BOOKINGS,
-  MOCK_INSTRUCTORS,
-  MOCK_LEARNERS,
-} from '../data/mockAdminData';
+  loadBookings,
+  loadInstructors,
+  loadLearners,
+} from '../data/firstgearStore';
 import type { InstructorRecord } from '../types/admin';
 
 const WEEK_SLOTS = [
@@ -82,16 +82,7 @@ function parseBookingHour(timeStr: string): number {
 }
 
 function loadInstructorsWithCourse(): InstructorRecord[] {
-  try {
-    const raw = localStorage.getItem('firstgear_admin_instructors_v1');
-    if (raw) {
-      const parsed = JSON.parse(raw) as InstructorRecord[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // Fallback
-  }
-  return MOCK_INSTRUCTORS.map((ins, idx) => ({
+  return loadInstructors().map((ins, idx) => ({
     ...ins,
     courses:
       ins.courses && ins.courses.length > 0
@@ -117,6 +108,8 @@ export default function LearnerAssignment() {
   const { user } = useAuth();
   const today = getTodayDateStr();
 
+  const learners = useMemo(() => loadLearners(), []);
+  const bookings = useMemo(() => loadBookings(), []);
   const instructors = useMemo(() => loadInstructorsWithCourse(), []);
   const prefsMap = useMemo(() => loadLearnerPrefsMap(), []);
   const learnerAttendance = useMemo(() => loadLearnerAttendance(), []);
@@ -126,7 +119,7 @@ export default function LearnerAssignment() {
 
   const [learnerSearch, setLearnerSearch] = useState('');
   const [selectedLearnerId, setSelectedLearnerId] = useState<string>(
-    () => MOCK_LEARNERS[0]?.id || ''
+    () => learners[0]?.id || ''
   );
 
   const [weekOffset, setWeekOffset] = useState(0);
@@ -140,17 +133,17 @@ export default function LearnerAssignment() {
 
   const filteredLearners = useMemo(() => {
     const q = learnerSearch.trim().toLowerCase();
-    if (!q) return MOCK_LEARNERS;
-    return MOCK_LEARNERS.filter(
+    if (!q) return learners;
+    return learners.filter(
       (l) =>
         l.name.toLowerCase().includes(q) || l.id.toLowerCase().includes(q)
     );
-  }, [learnerSearch]);
+  }, [learnerSearch, learners]);
 
   const selectedLearner = useMemo(
     () =>
-      MOCK_LEARNERS.find((l) => l.id === selectedLearnerId) || MOCK_LEARNERS[0],
-    [selectedLearnerId]
+      learners.find((l) => l.id === selectedLearnerId) || learners[0],
+    [learners, selectedLearnerId]
   );
 
   const learnerPrefs = selectedLearner
@@ -197,7 +190,7 @@ export default function LearnerAssignment() {
     if (isBreak || !instructor.availabilityDays.includes(shortDay)) {
       return 'Break';
     }
-    const booked = MOCK_BOOKINGS.some(
+    const booked = bookings.some(
       (b) =>
         (b.status === 'Scheduled' || b.status === 'Rescheduled') &&
         b.instructorName === instructor.name &&
@@ -208,7 +201,7 @@ export default function LearnerAssignment() {
 
     // Reflect learners assigned to this instructor for their entire preferred period
     // until the learner's arrival (PRESENT / LATE attendance) is recorded for that date.
-    const assignedToThisInstructor = MOCK_LEARNERS.some((l) => {
+    const assignedToThisInstructor = learners.some((l) => {
       const assignment = assignmentsMap[l.id];
       if (!assignment || assignment.instructorId !== instructor.id) {
         return false;
@@ -404,7 +397,7 @@ export default function LearnerAssignment() {
             >
               {filteredLearners.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({l.id})
+                  {l.name}
                 </option>
               ))}
             </select>
@@ -419,9 +412,6 @@ export default function LearnerAssignment() {
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-[#2D3A47] truncate">
                     {selectedLearner.name}
-                  </div>
-                  <div className="text-[11px] font-mono text-[#2D3A47]/70">
-                    {selectedLearner.id}
                   </div>
                 </div>
               </div>

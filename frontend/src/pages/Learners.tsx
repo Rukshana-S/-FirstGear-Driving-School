@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Eye, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
 import type { TableColumn } from '../components/common/DataTable';
@@ -18,7 +18,14 @@ import LearnerProfileModal, {
 import { hasPermission } from '../config/permissions';
 import { useAuth } from '../context/AuthContext';
 import { saveLearnerPrefs } from '../data/learnerPreferencesStore';
-import { MOCK_LEARNERS } from '../data/mockAdminData';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadCourses,
+  loadLearners,
+  saveLearners,
+  syncFromBackend,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type {
   LearnerPaymentStatus,
   LearnerRecord,
@@ -50,7 +57,17 @@ export default function Learners() {
     'learners:toggle_account'
   );
 
-  const [learners, setLearners] = useState<LearnerRecord[]>(MOCK_LEARNERS);
+  const [learners, setLearners] = useState<LearnerRecord[]>(() => loadLearners());
+
+  useEffect(() => {
+    const onSync = () => setLearners(loadLearners());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  useEffect(() => {
+    saveLearners(learners);
+  }, [learners]);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
@@ -148,9 +165,80 @@ export default function Learners() {
     sortBy,
   ]);
 
-  const handleSaveLearner = (values: LearnerFormSubmitValues) => {
+  const handleSaveLearner = async (values: LearnerFormSubmitValues) => {
     const today = new Date().toISOString().slice(0, 10);
     const actor = currentUser?.name || 'Admin';
+
+    if (getAuthToken()) {
+      try {
+        const matchedCourse = loadCourses().find((c) => c.title === values.courseName);
+        const defaultTraining = deriveDefaultTrainingAccess(values.paymentStatus);
+        if (editingLearner) {
+          const nextTrainingAccess = editingLearner.trainingPermissionManualOverride
+            ? editingLearner.trainingAccess
+            : defaultTraining;
+          await firstgearApi.learners.update(editingLearner.id, {
+            name: values.name,
+            email: values.email,
+            phone: values.phone,
+            address: values.address,
+            emergencyContactName: values.emergencyContactName,
+            emergencyContactRelation: values.emergencyContactRelation,
+            emergencyContactPhone: values.emergencyContactPhone,
+            courseId: matchedCourse?.id ?? null,
+            courseName: values.courseName,
+            lessonsCompleted: values.lessonsCompleted,
+            totalLessons: values.totalLessons,
+            totalFee: values.totalFee,
+            amountPaid: values.amountPaid,
+            paymentStatus: values.paymentStatus,
+            licenceStatus: values.licenceStatus,
+            trainingAccess: nextTrainingAccess,
+            accountStatus: values.accountStatus,
+            licenceNumber: values.licenceNumber,
+            testDate: values.testDate || null,
+            trainingPreferences:
+              values.trainingPreferences as unknown as Record<string, unknown>,
+          });
+          saveLearnerPrefs(editingLearner.id, values.trainingPreferences);
+        } else {
+          const created = (await firstgearApi.learners.create({
+            name: values.name,
+            email: values.email,
+            phone: values.phone,
+            address: values.address,
+            emergencyContactName: values.emergencyContactName,
+            emergencyContactRelation: values.emergencyContactRelation,
+            emergencyContactPhone: values.emergencyContactPhone,
+            courseId: matchedCourse?.id ?? null,
+            courseName: values.courseName,
+            lessonsCompleted: values.lessonsCompleted,
+            totalLessons: values.totalLessons,
+            totalFee: values.totalFee,
+            amountPaid: values.amountPaid,
+            paymentStatus: values.paymentStatus,
+            licenceStatus: values.licenceStatus,
+            trainingAccess: defaultTraining,
+            accountStatus: values.accountStatus,
+            licenceNumber: values.licenceNumber,
+            testDate: values.testDate || null,
+            trainingPreferences:
+              values.trainingPreferences as unknown as Record<string, unknown>,
+          })) as { id?: string };
+          if (created?.id) {
+            saveLearnerPrefs(created.id, values.trainingPreferences);
+          }
+        }
+        await syncFromBackend(currentUser?.role);
+        setLearners(loadLearners());
+        setIsFormOpen(false);
+        setEditingLearner(null);
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to save learner to PostgreSQL.');
+        return;
+      }
+    }
 
     if (editingLearner) {
       setLearners((prev) =>
@@ -355,12 +443,7 @@ export default function Learners() {
       header: 'Learner',
       render: (item) => (
         <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.name}{' '}
-            <span className="ml-1 text-xs font-normal text-[#374151]">
-              {item.id}
-            </span>
-          </p>
+          <p className="font-medium text-[#2D3A47]">{item.name}</p>
           <p className="text-xs text-[#374151]">{item.email}</p>
         </div>
       ),

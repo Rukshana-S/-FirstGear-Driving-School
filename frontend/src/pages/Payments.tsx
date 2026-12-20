@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CreditCard, DollarSign, Plus, Receipt, RotateCcw } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
@@ -12,10 +12,15 @@ import type { BadgeTone } from '../components/common/StatusBadge';
 import { hasPermission } from '../config/permissions';
 import { useAuth } from '../context/AuthContext';
 import {
-  MOCK_COURSES,
-  MOCK_LEARNERS,
-  MOCK_PAYMENTS,
-} from '../data/mockAdminData';
+  FIRSTGEAR_SYNC_EVENT,
+  loadCourses,
+  loadLearners,
+  loadPayments,
+  savePayments,
+  syncFromBackend,
+  syncLearnerAfterPayment,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type {
   PaymentMethod,
   PaymentRecord,
@@ -47,7 +52,20 @@ export default function Payments() {
     'payments:request_refund'
   );
 
-  const [payments, setPayments] = useState<PaymentRecord[]>(MOCK_PAYMENTS);
+  const learners = useMemo(() => loadLearners(), []);
+  const courses = useMemo(() => loadCourses(), []);
+  const [payments, setPayments] = useState<PaymentRecord[]>(() => loadPayments());
+
+  useEffect(() => {
+    const onSync = () => setPayments(loadPayments());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  useEffect(() => {
+    savePayments(payments);
+  }, [payments]);
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [refundFilter, setRefundFilter] = useState('all');
@@ -57,9 +75,9 @@ export default function Payments() {
 
   const [isRecordOpen, setIsRecordOpen] = useState(false);
   const [form, setForm] = useState({
-    learnerName: MOCK_LEARNERS[0].name,
-    courseName: MOCK_COURSES[0].title,
-    totalFee: MOCK_COURSES[0].fee,
+    learnerName: learners[0]?.name || '',
+    courseName: courses[0]?.title || '',
+    totalFee: courses[0]?.fee || 0,
     amountPaid: 400,
     method: 'Card' as PaymentMethod,
     notes: '',
@@ -93,8 +111,35 @@ export default function Payments() {
     return { collected, outstanding };
   }, [payments]);
 
-  const handleRecordPayment = (e: FormEvent<HTMLFormElement>) => {
+  const handleRecordPayment = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (getAuthToken()) {
+      try {
+        const lObj = learners.find((l) => l.name === form.learnerName);
+        const cObj = courses.find((c) => c.title === form.courseName);
+        if (!lObj) {
+          alert('Selected learner not found.');
+          return;
+        }
+        await firstgearApi.payments.create({
+          learnerId: lObj.id,
+          courseId: cObj?.id ?? null,
+          courseName: form.courseName,
+          totalFee: form.totalFee,
+          amountPaid: form.amountPaid,
+          method: form.method,
+          notes: form.notes.trim(),
+        });
+        await syncFromBackend(currentUser?.role);
+        setPayments(loadPayments());
+        setIsRecordOpen(false);
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to record payment in PostgreSQL.');
+        return;
+      }
+    }
+
     const status: PaymentStatus =
       form.amountPaid <= 0
         ? 'Pending'
@@ -116,11 +161,29 @@ export default function Payments() {
     };
 
     setPayments((prev) => [created, ...prev]);
+    syncLearnerAfterPayment(
+      form.learnerName,
+      form.amountPaid,
+      `Recorded ${form.method} payment (${created.id})`,
+      currentUser?.name || 'Admin'
+    );
     setIsRecordOpen(false);
   };
 
-  const handleProcessRefund = (paymentId: string) => {
+  const handleProcessRefund = async (paymentId: string) => {
     if (!canApproveRefund) return;
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.payments.refund(paymentId, 'approve');
+        await syncFromBackend(currentUser?.role);
+        setPayments(loadPayments());
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to process refund.');
+        return;
+      }
+    }
+    const target = payments.find((item) => item.id === paymentId);
     setPayments((prev) =>
       prev.map((item) =>
         item.id === paymentId
@@ -128,11 +191,32 @@ export default function Payments() {
           : item
       )
     );
+    if (target) {
+      syncLearnerAfterPayment(
+        target.learnerName,
+        -target.amountPaid,
+        `Refund processed (${target.id})`,
+        currentUser?.name || 'Admin'
+      );
+    }
   };
 
-  const handleRequestRefund = (e: FormEvent<HTMLFormElement>) => {
+  const handleRequestRefund = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!refundTarget || !canRequestRefund) return;
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.payments.refund(refundTarget.id, 'request');
+        await syncFromBackend(currentUser?.role);
+        setPayments(loadPayments());
+        setRefundTarget(null);
+        setRefundNote('');
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to request refund.');
+        return;
+      }
+    }
     setPayments((prev) =>
       prev.map((item) =>
         item.id === refundTarget.id
@@ -154,12 +238,7 @@ export default function Payments() {
       header: 'Transaction & Learner',
       render: (item) => (
         <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.learnerName}{' '}
-            <span className="ml-1 text-xs font-normal text-[#374151]">
-              {item.id}
-            </span>
-          </p>
+          <p className="font-medium text-[#2D3A47]">{item.learnerName}</p>
           <p className="text-xs text-[#374151]">
             {item.courseName} · {item.date}
           </p>
@@ -363,7 +442,7 @@ export default function Payments() {
                 }
                 className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#B46A72] focus:outline-none"
               >
-                {MOCK_LEARNERS.map((l) => (
+                {learners.map((l) => (
                   <option key={l.id} value={l.name}>
                     {l.name}
                   </option>
@@ -377,7 +456,7 @@ export default function Payments() {
               <select
                 value={form.courseName}
                 onChange={(e) => {
-                  const selected = MOCK_COURSES.find(
+                  const selected = courses.find(
                     (c) => c.title === e.target.value
                   );
                   setForm((prev) => ({
@@ -388,7 +467,7 @@ export default function Payments() {
                 }}
                 className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#B46A72] focus:outline-none"
               >
-                {MOCK_COURSES.map((c) => (
+                {courses.map((c) => (
                   <option key={c.id} value={c.title}>
                     {c.title}
                   </option>

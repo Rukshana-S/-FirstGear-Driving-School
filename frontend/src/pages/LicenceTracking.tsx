@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CheckSquare, ClipboardCheck, Square } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
@@ -8,7 +8,14 @@ import PageHeader from '../components/common/PageHeader';
 import SearchFilterBar from '../components/common/SearchFilterBar';
 import StatusBadge from '../components/common/StatusBadge';
 import type { BadgeTone } from '../components/common/StatusBadge';
-import { MOCK_LICENCES } from '../data/mockAdminData';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadLicences,
+  saveLicences,
+  syncFromBackend,
+  syncLearnerAfterLicenceUpdate,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type {
   LicenceApplicationStatus,
   LicenceRecord,
@@ -30,7 +37,13 @@ const RESULT_TONE: Record<TestResult, BadgeTone> = {
 };
 
 export default function LicenceTracking() {
-  const [records, setRecords] = useState<LicenceRecord[]>(MOCK_LICENCES);
+  const [records, setRecords] = useState<LicenceRecord[]>(loadLicences);
+
+  useEffect(() => {
+    const onSync = () => setRecords(loadLicences());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
   const [search, setSearch] = useState('');
   const [appFilter, setAppFilter] = useState('all');
   const [resultFilter, setResultFilter] = useState('all');
@@ -60,11 +73,41 @@ export default function LicenceTracking() {
     setSelected({ ...selected, documents: updatedDocs });
   };
 
-  const handleSaveSelected = (e: FormEvent<HTMLFormElement>) => {
+  const handleSaveSelected = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!selected) return;
-    setRecords((prev) =>
-      prev.map((item) => (item.id === selected.id ? selected : item))
+
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.licences.update(selected.id, {
+          applicationStatus: selected.applicationStatus,
+          testDate:
+            selected.testDate && selected.testDate !== 'Not Scheduled'
+              ? selected.testDate
+              : null,
+          testResult: selected.testResult,
+          retestStatus: selected.retestStatus,
+          expiryDate: selected.licenceExpiry || null,
+        });
+        await syncFromBackend('admin');
+        setRecords(loadLicences());
+        setSelected(null);
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to update licence in PostgreSQL.');
+        return;
+      }
+    }
+    const next = records.map((item) =>
+      item.id === selected.id ? selected : item
+    );
+    saveLicences(next);
+    setRecords(next);
+    syncLearnerAfterLicenceUpdate(
+      selected.learnerName,
+      selected.testResult,
+      selected.applicationStatus,
+      selected.testDate
     );
     setSelected(null);
   };
@@ -75,12 +118,7 @@ export default function LicenceTracking() {
       header: 'Learner & Licence Type',
       render: (item) => (
         <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.learnerName}{' '}
-            <span className="ml-1 text-xs font-normal text-[#374151]">
-              {item.id}
-            </span>
-          </p>
+          <p className="font-medium text-[#2D3A47]">{item.learnerName}</p>
           <p className="text-xs text-[#374151]">
             {item.licenceType} · Applied {item.applicationDate}
           </p>
@@ -199,7 +237,7 @@ export default function LicenceTracking() {
       {/* Manage Licence Record & Document Checklist Modal */}
       <Modal
         isOpen={Boolean(selected)}
-        title={selected ? `${selected.learnerName} · ${selected.id}` : 'Manage Licence'}
+        title={selected ? selected.learnerName : 'Manage Licence'}
         subtitle={selected ? `${selected.licenceType} · Applied ${selected.applicationDate}` : undefined}
         onClose={() => setSelected(null)}
       >

@@ -9,11 +9,12 @@ import {
 import Modal from '../common/Modal';
 import StatusBadge from '../common/StatusBadge';
 import type { BadgeTone } from '../common/StatusBadge';
+import { loadLearnerAttendance } from '../../data/attendanceStore';
+import { loadBookings, loadPayments } from '../../data/firstgearStore';
 import {
   loadLearnerAssignmentsMap,
   loadLearnerPrefsMap,
 } from '../../data/learnerPreferencesStore';
-import { MOCK_BOOKINGS, MOCK_PAYMENTS } from '../../data/mockAdminData';
 import type {
   LearnerAccountStatus,
   LearnerLicenceStatus,
@@ -84,11 +85,16 @@ export default function LearnerProfileModal({
   );
   const outstandingBalance = Math.max(learner.totalFee - learner.amountPaid, 0);
 
-  const learnerBookings = MOCK_BOOKINGS.filter(
+  const learnerBookings = loadBookings().filter(
     (b) => b.learnerName === learner.name
   );
-  const learnerPayments = MOCK_PAYMENTS.filter(
+  const learnerPayments = loadPayments().filter(
     (p) => p.learnerName === learner.name
+  );
+  const learnerAttendanceRecords = loadLearnerAttendance().filter(
+    (att) =>
+      att.learnerId === learner.id ||
+      att.learnerName.toLowerCase() === learner.name.toLowerCase()
   );
 
   const tabs: { id: ProfileTab; label: string }[] = [
@@ -105,7 +111,7 @@ export default function LearnerProfileModal({
     <Modal
       isOpen={Boolean(learner)}
       title={learner.name}
-      subtitle={`${learner.id} · Enrolled ${learner.enrolledDate}`}
+      subtitle={`Enrolled ${learner.enrolledDate}`}
       onClose={onClose}
       maxWidthClass="max-w-3xl"
     >
@@ -425,6 +431,46 @@ export default function LearnerProfileModal({
                 </div>
               ))
             )}
+
+            <div className="pt-2">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#374151]">
+                Lesson Attendance History ({learnerAttendanceRecords.length})
+              </p>
+              {learnerAttendanceRecords.length === 0 ? (
+                <p className="text-xs text-[#374151]">
+                  No lesson attendance records marked yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {learnerAttendanceRecords.map((att) => (
+                    <div
+                      key={att.id}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-[#FFF7E6]/50 p-2.5 text-xs"
+                    >
+                      <div>
+                        <p className="font-medium text-[#2D3A47]">
+                          {att.courseName} · {att.lessonTime}
+                        </p>
+                        <p className="text-[#374151]">
+                          {att.attendanceDate}
+                          {att.remarks ? ` · ${att.remarks}` : ''}
+                        </p>
+                      </div>
+                      <StatusBadge
+                        label={att.status}
+                        tone={
+                          att.status === 'PRESENT'
+                            ? 'emerald'
+                            : att.status === 'LATE'
+                              ? 'amber'
+                              : 'rose'
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

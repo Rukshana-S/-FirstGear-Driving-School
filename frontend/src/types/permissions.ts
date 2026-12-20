@@ -38,4 +38,8 @@ export type Permission =
   | 'leave:staff_self'
   | 'leave:instructor'
   | 'leave:learner_self'
-  | 'learners:assign_instructor';
+  | 'learners:assign_instructor'
+  | 'analytics:view_all'
+  | 'analytics:view_self'
+  | 'readiness:view'
+  | 'readiness:assess';

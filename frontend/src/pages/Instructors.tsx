@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   Calendar,
@@ -19,7 +19,13 @@ import {
   getCourseHistoryList,
   saveInstructorAssignedCourses,
 } from '../data/attendanceStore';
-import { MOCK_INSTRUCTORS } from '../data/mockAdminData';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadInstructors,
+  saveInstructors,
+  syncFromBackend,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type { InstructorRecord, InstructorStatus } from '../types/admin';
 
 const INSTRUCTORS_STORAGE_KEY = 'firstgear_admin_instructors_v1';
@@ -48,24 +54,17 @@ const DEFAULT_FORM: InstructorFormState = {
   status: 'Active',
 };
 
-function loadInitialInstructors(): InstructorRecord[] {
-  try {
-    const raw = localStorage.getItem(INSTRUCTORS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as InstructorRecord[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // Fallback to mock
-  }
-  return MOCK_INSTRUCTORS;
-}
-
 export default function Instructors() {
   const availableCourses = useMemo(() => getCourseHistoryList(), []);
-  const [instructors, setInstructors] = useState<InstructorRecord[]>(
-    loadInitialInstructors
+  const [instructors, setInstructors] = useState<InstructorRecord[]>(() =>
+    loadInstructors()
   );
+
+  useEffect(() => {
+    const onSync = () => setInstructors(loadInstructors());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -73,6 +72,7 @@ export default function Instructors() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<InstructorRecord | null>(null);
   const [form, setForm] = useState<InstructorFormState>(DEFAULT_FORM);
+  const [formError, setFormError] = useState('');
   const [viewing, setViewing] = useState<InstructorRecord | null>(null);
 
   const filtered = useMemo(() => {
@@ -95,6 +95,7 @@ export default function Instructors() {
   const openAdd = () => {
     setEditing(null);
     setForm(DEFAULT_FORM);
+    setFormError('');
     setIsFormOpen(true);
   };
 
@@ -103,19 +104,70 @@ export default function Instructors() {
     setForm({
       name: item.name,
       email: item.email,
-      phone: item.phone,
+      phone: item.phone.replace(/\D/g, '').slice(0, 10),
       gender: item.gender || 'Male',
       course: item.courses?.[0] || 'Car Learner',
       status: item.status,
     });
+    setFormError('');
     setIsFormOpen(true);
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.email.trim() || !form.course) return;
+    setFormError('');
+
+    const trimmedName = form.name.trim();
+    const trimmedEmail = form.email.trim();
+    const cleanPhone = form.phone.replace(/\D/g, '');
+
+    if (!trimmedName || !trimmedEmail || !form.course) {
+      setFormError('Full name, email, and assigned course are required.');
+      return;
+    }
+
+    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(trimmedEmail)) {
+      setFormError('Please enter a valid email address (e.g. name@example.com).');
+      return;
+    }
+
+    if (!/^\d{10}$/.test(cleanPhone)) {
+      setFormError('Mobile number must be exactly 10 digits with no symbols.');
+      return;
+    }
 
     const selectedCourses = [form.course];
+
+    if (getAuthToken()) {
+      try {
+        if (editing) {
+          await firstgearApi.instructors.update(editing.id, {
+            name: form.name.trim(),
+            email: form.email.trim(),
+            phone: form.phone.trim() || editing.phone,
+            gender: form.gender,
+            courses: selectedCourses,
+            status: form.status,
+          });
+        } else {
+          await firstgearApi.instructors.create({
+            name: form.name.trim(),
+            email: form.email.trim(),
+            phone: form.phone.trim() || '0000000000',
+            gender: form.gender,
+            courses: selectedCourses,
+            status: form.status,
+          });
+        }
+        await syncFromBackend('admin');
+        setInstructors(loadInstructors());
+        setIsFormOpen(false);
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to save instructor to PostgreSQL.');
+        return;
+      }
+    }
 
     let updatedList: InstructorRecord[];
     if (editing) {
@@ -151,13 +203,14 @@ export default function Instructors() {
         availabilityDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
         workingHours: '09:00 AM – 05:00 PM',
         assignedLearners: [],
-        attendanceRate: '100%',
+        attendanceRate: 'N/A',
         lessonsThisMonth: 0,
         lessonHistory: [],
       };
       updatedList = [created, ...instructors];
       saveInstructorAssignedCourses(newId, created.email, selectedCourses);
     }
+    saveInstructors(updatedList);
 
     setInstructors(updatedList);
     try {
@@ -177,12 +230,7 @@ export default function Instructors() {
       header: 'Instructor',
       render: (item) => (
         <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.name}{' '}
-            <span className="ml-1 text-xs font-normal text-[#374151]">
-              {item.id}
-            </span>
-          </p>
+          <p className="font-medium text-[#2D3A47]">{item.name}</p>
           <p className="text-xs text-[#374151]">{item.email}</p>
         </div>
       ),
@@ -335,6 +383,11 @@ export default function Instructors() {
         onClose={() => setIsFormOpen(false)}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-sm font-medium text-[#2D3A47]">
@@ -357,6 +410,7 @@ export default function Instructors() {
               <input
                 required
                 type="email"
+                placeholder="name@example.com"
                 value={form.email}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, email: e.target.value }))
@@ -366,13 +420,21 @@ export default function Instructors() {
             </div>
             <div>
               <label className="block text-sm font-medium text-[#2D3A47]">
-                Phone
+                Phone (10 digits)
               </label>
               <input
+                required
                 type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                pattern="\d{10}"
+                placeholder="10-digit mobile number"
                 value={form.phone}
                 onChange={(e) =>
-                  setForm((prev) => ({ ...prev, phone: e.target.value }))
+                  setForm((prev) => ({
+                    ...prev,
+                    phone: e.target.value.replace(/\D/g, '').slice(0, 10),
+                  }))
                 }
                 className="mt-1.5 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-[#B46A72] focus:outline-none"
               />
@@ -461,7 +523,7 @@ export default function Instructors() {
       <Modal
         isOpen={Boolean(viewing)}
         title={viewing?.name || 'Instructor Profile'}
-        subtitle={viewing ? `${viewing.id} · ${viewing.transmission}` : undefined}
+        subtitle={viewing ? viewing.transmission : undefined}
         onClose={() => setViewing(null)}
         maxWidthClass="max-w-2xl"
       >

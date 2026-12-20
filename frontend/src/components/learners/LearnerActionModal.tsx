@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import Modal from '../common/Modal';
@@ -101,7 +101,7 @@ export default function LearnerActionModal({
     <Modal
       isOpen={isOpen}
       title={titles[actionType]}
-      subtitle={`${learner.name} · ${learner.id}`}
+      subtitle={learner.name}
       onClose={onClose}
       maxWidthClass="max-w-md"
     >

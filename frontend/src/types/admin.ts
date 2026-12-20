@@ -160,7 +160,7 @@ export interface VehicleRecord {
   maintenanceRecords: MaintenanceRecord[];
 }
 
-export type PaymentMethod = 'Card' | 'Bank Transfer' | 'Cash';
+export type PaymentMethod = 'Card' | 'Bank Transfer' | 'Cash' | 'UPI';
 export type RefundStatus = 'None' | 'Requested' | 'Processed';
 
 export interface PaymentRecord {

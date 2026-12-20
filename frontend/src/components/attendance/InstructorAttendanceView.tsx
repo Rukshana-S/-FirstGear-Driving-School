@@ -33,6 +33,7 @@ import type {
   ScheduledLearnerSlot,
   SlotRemarksRecord,
 } from '../../types/attendance';
+import { firstgearApi, getAuthToken } from '../../services/apiClient';
 
 type AttendanceStatusChoice = 'PRESENT' | 'LATE' | 'ABSENT';
 
@@ -217,10 +218,33 @@ export default function InstructorAttendanceView() {
     ? !isEditingPastRemarks
     : !allMarked;
 
-  const handleSaveAttendance = () => {
+  const handleSaveAttendance = async () => {
     if (!assignedCourse || !selectedLesson) return;
 
     if (!isPastDate && !isFutureDate) {
+      // Persist to PostgreSQL for real UUID bookings when authenticated
+      if (getAuthToken()) {
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+        const dbBookings = selectedLesson.bookings.filter(
+          (b) => uuidPattern.test(b.bookingId) && uuidPattern.test(b.learnerId)
+        );
+        if (dbBookings.length > 0) {
+          await Promise.allSettled(
+            dbBookings.map((b) =>
+              firstgearApi.attendance.create({
+                bookingId: b.bookingId,
+                learnerId: b.learnerId,
+                instructorId: uuidPattern.test(instructorId) ? instructorId : null,
+                attendanceScope: 'LEARNER',
+                attendanceDate: selectedDate,
+                status: draftStatuses[b.bookingId] || 'PRESENT',
+                remarks: remarksDraft.trim() || undefined,
+              })
+            )
+          );
+        }
+      }
+
       // Prevent duplicate attendance for the same bookingId + learnerId + date
       const filtered = records.filter(
         (r) =>

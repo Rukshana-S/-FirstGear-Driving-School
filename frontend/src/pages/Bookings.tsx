@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertCircle, CalendarDays, Clock, List, Plus, RefreshCw, XCircle } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
@@ -18,10 +18,14 @@ import {
 import { getApprovedInstructorLeaveForDate } from '../data/leaveStore';
 import { loadLearnerAssignmentsMap } from '../data/learnerPreferencesStore';
 import {
-  MOCK_BOOKINGS,
-  MOCK_INSTRUCTORS,
-  MOCK_LEARNERS,
-} from '../data/mockAdminData';
+  FIRSTGEAR_SYNC_EVENT,
+  loadBookings,
+  loadInstructors,
+  loadLearners,
+  saveBookings,
+  syncFromBackend,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type { BookingRecord, BookingStatus } from '../types/admin';
 
 const STATUS_TONE: Record<BookingStatus, BadgeTone> = {
@@ -32,7 +36,23 @@ const STATUS_TONE: Record<BookingStatus, BadgeTone> = {
 };
 
 export default function Bookings() {
-  const [bookings, setBookings] = useState<BookingRecord[]>(MOCK_BOOKINGS);
+  const [learners, setLearners] = useState(() => loadLearners());
+  const [instructors, setInstructors] = useState(() => loadInstructors());
+  const [bookings, setBookings] = useState<BookingRecord[]>(() => loadBookings());
+
+  useEffect(() => {
+    const onSync = () => {
+      setLearners(loadLearners());
+      setInstructors(loadInstructors());
+      setBookings(loadBookings());
+    };
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  useEffect(() => {
+    saveBookings(bookings);
+  }, [bookings]);
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -46,10 +66,11 @@ export default function Bookings() {
   const learnerAssignments = useMemo(() => loadLearnerAssignmentsMap(), []);
 
   const [createForm, setCreateForm] = useState({
-    learnerName: MOCK_LEARNERS[0].name,
+    learnerName: learners[0]?.name || '',
     instructorName:
-      MOCK_INSTRUCTORS.find((i) => i.status === 'Active')?.name ||
-      MOCK_INSTRUCTORS[0].name,
+      instructors.find((i) => i.status === 'Active')?.name ||
+      instructors[0]?.name ||
+      '',
     vehicleLabel: (() => {
       const initialVehicles = loadFleetVehicles();
       const initialMaint = loadFleetMaintenance();
@@ -78,8 +99,8 @@ export default function Bookings() {
   const [rescheduleError, setRescheduleError] = useState('');
 
   const activeInstructors = useMemo(
-    () => MOCK_INSTRUCTORS.filter((i) => i.status === 'Active'),
-    []
+    () => instructors.filter((i) => i.status === 'Active'),
+    [instructors]
   );
   const availableVehicles = useMemo(
     () =>
@@ -124,10 +145,10 @@ export default function Bookings() {
       return `${instructorName} is on approved leave from ${instructorLeave.fromDate} to ${instructorLeave.toDate}.`;
     }
 
-    const matchedLearner = MOCK_LEARNERS.find(
+    const matchedLearner = learners.find(
       (l) => l.name === createForm.learnerName
     );
-    const matchedInstructor = MOCK_INSTRUCTORS.find(
+    const matchedInstructor = instructors.find(
       (i) => i.name === instructorName
     );
     const instructorCourse = matchedInstructor?.courses?.[0];
@@ -202,7 +223,22 @@ export default function Bookings() {
     return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [filtered]);
 
-  const handleCreate = (e: FormEvent<HTMLFormElement>) => {
+  const to24HourRange = (timeStr: string): { startTime: string; endTime: string } => {
+    const m = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (!m) return { startTime: '09:00:00', endTime: '10:00:00' };
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    const ap = (m[3] || '').toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return {
+      startTime: `${pad(h)}:${pad(min)}:00`,
+      endTime: `${pad(h + 1)}:${pad(min)}:00`,
+    };
+  };
+
+  const handleCreate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const conflict = findBookingConflict(
       createForm.date,
@@ -213,6 +249,44 @@ export default function Bookings() {
     if (conflict) {
       setCreateError(conflict);
       return;
+    }
+
+    if (getAuthToken()) {
+      try {
+        const lObj = learners.find((l) => l.name === createForm.learnerName);
+        const iObj = instructors.find((i) => i.name === createForm.instructorName);
+        if (!lObj || !iObj) {
+          setCreateError('Selected learner or instructor not found.');
+          return;
+        }
+        const dbVehicles = (await firstgearApi.vehicles.list()) as Array<{
+          id: string;
+          registration_number: string;
+        }>;
+        const matchedVeh = dbVehicles.find((v) =>
+          createForm.vehicleLabel.includes(v.registration_number)
+        );
+        const { startTime, endTime } = to24HourRange(createForm.time);
+        await firstgearApi.bookings.create({
+          learnerId: lObj.id,
+          instructorId: iObj.id,
+          vehicleId: matchedVeh?.id ?? null,
+          lessonType: createForm.lessonType,
+          bookingDate: createForm.date,
+          startTime,
+          endTime,
+        });
+        await syncFromBackend();
+        setBookings(loadBookings());
+        setCreateError('');
+        setIsCreateOpen(false);
+        return;
+      } catch (err) {
+        setCreateError(
+          err instanceof Error ? err.message : 'Failed to create booking in PostgreSQL.'
+        );
+        return;
+      }
     }
 
     const created: BookingRecord = {
@@ -232,7 +306,7 @@ export default function Bookings() {
     setRescheduleError('');
   };
 
-  const handleReschedule = (e: FormEvent<HTMLFormElement>) => {
+  const handleReschedule = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!rescheduling) return;
     const conflict = findBookingConflict(
@@ -245,6 +319,26 @@ export default function Bookings() {
     if (conflict) {
       setRescheduleError(conflict);
       return;
+    }
+
+    if (getAuthToken()) {
+      try {
+        const { startTime, endTime } = to24HourRange(rescheduleTime);
+        await firstgearApi.bookings.update(rescheduling.id, {
+          bookingDate: rescheduleDate,
+          startTime,
+          endTime,
+          status: 'Rescheduled',
+        });
+        await syncFromBackend();
+        setBookings(loadBookings());
+        setRescheduling(null);
+        setRescheduleError('');
+        return;
+      } catch (err) {
+        setRescheduleError(err instanceof Error ? err.message : 'Failed to reschedule booking.');
+        return;
+      }
     }
 
     setBookings((prev) =>
@@ -263,7 +357,18 @@ export default function Bookings() {
     setRescheduleError('');
   };
 
-  const handleCancel = (bookingId: string) => {
+  const handleCancel = async (bookingId: string) => {
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.bookings.update(bookingId, { status: 'Cancelled' });
+        await syncFromBackend();
+        setBookings(loadBookings());
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to cancel booking.');
+        return;
+      }
+    }
     setBookings((prev) =>
       prev.map((item) =>
         item.id === bookingId ? { ...item, status: 'Cancelled' } : item
@@ -278,9 +383,7 @@ export default function Bookings() {
       render: (item) => (
         <div>
           <p className="font-medium text-[#2D3A47]">{item.date}</p>
-          <p className="text-xs text-[#374151]">
-            {item.time} · {item.id}
-          </p>
+          <p className="text-xs text-[#374151]">{item.time}</p>
         </div>
       ),
     },
@@ -500,7 +603,7 @@ export default function Bookings() {
                 value={createForm.learnerName}
                 onChange={(e) => {
                   const nextLearnerName = e.target.value;
-                  const lObj = MOCK_LEARNERS.find(
+                  const lObj = learners.find(
                     (l) => l.name === nextLearnerName
                   );
                   const primary = lObj ? learnerAssignments[lObj.id] : undefined;
@@ -520,14 +623,14 @@ export default function Bookings() {
                 }}
                 className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#B46A72] focus:outline-none"
               >
-                {MOCK_LEARNERS.map((l) => (
+                {learners.map((l) => (
                   <option key={l.id} value={l.name}>
                     {l.name} ({l.courseName})
                   </option>
                 ))}
               </select>
               {(() => {
-                const lObj = MOCK_LEARNERS.find(
+                const lObj = learners.find(
                   (l) => l.name === createForm.learnerName
                 );
                 const primary = lObj ? learnerAssignments[lObj.id] : undefined;

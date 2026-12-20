@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   Check,
@@ -25,6 +25,7 @@ import type {
   EmployeeLeaveRequest,
   LearnerAbsenceRequest,
 } from '../../types/leave';
+import { firstgearApi, getAuthToken } from '../../services/apiClient';
 
 type InstructorLeaveTab = 'my-leave' | 'learner-leave';
 
@@ -62,6 +63,71 @@ export default function InstructorLeaveView() {
     window.setTimeout(() => setToast(null), 5000);
   };
 
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let active = true;
+    firstgearApi.leaveRequests
+      .list()
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const dbRows = rows as Array<Record<string, unknown>>;
+        const emp: EmployeeLeaveRequest[] = [];
+        const lrn: LearnerAbsenceRequest[] = [];
+        for (const r of dbRows) {
+          const role = String(r.requester_role || '');
+          const from = String(r.from_date || '').slice(0, 10);
+          const to = String(r.to_date || '').slice(0, 10);
+          const created = String(r.created_at || today).slice(0, 10);
+          const status = (String(r.status || 'Pending') as EmployeeLeaveRequest['status']);
+          if (role === 'Learner') {
+            lrn.push({
+              id: String(r.id),
+              learnerId: String(r.requester_id || ''),
+              learnerName: String(r.requester_name || 'Learner'),
+              learnerEmail: String(r.requester_email || ''),
+              assignedInstructorId: String(r.assigned_instructor_id || ''),
+              assignedInstructorName: String(r.assigned_instructor_name || user?.name || 'Instructor'),
+              fromDate: from,
+              toDate: to,
+              reason: String(r.reason || ''),
+              status,
+              createdDate: created,
+              instructorDecisionDate: r.reviewed_at ? String(r.reviewed_at).slice(0, 10) : undefined,
+              instructorRemarks: r.review_reason ? String(r.review_reason) : undefined,
+              adminOverride: Boolean(r.admin_override),
+              adminOverrideReason: r.admin_override_reason ? String(r.admin_override_reason) : undefined,
+              decisionHistory: [],
+            });
+          } else {
+            emp.push({
+              id: String(r.id),
+              requesterId: String(r.requester_id || ''),
+              requesterName: String(r.requester_name || user?.name || 'Instructor'),
+              requesterEmail: String(r.requester_email || user?.email || ''),
+              requesterRole: 'Instructor',
+              fromDate: from,
+              toDate: to,
+              reason: String(r.reason || ''),
+              status,
+              createdDate: created,
+              decisionBy: r.reviewed_by_name ? String(r.reviewed_by_name) : undefined,
+              decisionDate: r.reviewed_at ? String(r.reviewed_at).slice(0, 10) : undefined,
+              decisionRemarks: r.review_reason ? String(r.review_reason) : undefined,
+              decisionHistory: [],
+            });
+          }
+        }
+        setEmpLeaves(emp);
+        setLearnerAbsences(lrn);
+      })
+      .catch(() => {
+        // Keep fallback state if backend is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [today, user?.email, user?.name]);
+
   const myLeaves = useMemo(() => {
     const email = (user?.email || '').toLowerCase();
     const name = (user?.name || '').toLowerCase();
@@ -90,7 +156,7 @@ export default function InstructorLeaveView() {
     });
   }, [learnerAbsences, user, learnerSearch]);
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const err = validateLeaveInput({
       fromDate,
@@ -100,6 +166,40 @@ export default function InstructorLeaveView() {
     });
     if (err) {
       setFormError(err);
+      return;
+    }
+
+    if (getAuthToken()) {
+      try {
+        const res = (await firstgearApi.leaveRequests.create({
+          fromDate,
+          toDate,
+          reason: reason.trim(),
+        })) as Record<string, unknown>;
+        const created: EmployeeLeaveRequest = {
+          id: String(res.id || `LVE-${Date.now()}`),
+          requesterId: String(res.requester_id || user?.id || 'instructor'),
+          requesterName: user?.name || 'Instructor',
+          requesterEmail: user?.email || 'instructor@firstgear.com',
+          requesterRole: 'Instructor',
+          fromDate: String(res.from_date || fromDate).slice(0, 10),
+          toDate: String(res.to_date || toDate).slice(0, 10),
+          reason: String(res.reason || reason.trim()),
+          status: (String(res.status || 'Pending') as EmployeeLeaveRequest['status']),
+          createdDate: String(res.created_at || today).slice(0, 10),
+          decisionHistory: [],
+        };
+        setEmpLeaves((prev) => [created, ...prev]);
+        setFromDate('');
+        setToDate('');
+        setReason('');
+        setFormError('');
+        showToast('Leave request submitted for Admin review.');
+      } catch (apiErr) {
+        setFormError(
+          apiErr instanceof Error ? apiErr.message : 'Failed to submit leave request.'
+        );
+      }
       return;
     }
 
@@ -134,7 +234,7 @@ export default function InstructorLeaveView() {
     setFormError('');
   };
 
-  const handleConfirmLearnerDecision = () => {
+  const handleConfirmLearnerDecision = async () => {
     if (!decisionTarget) return;
     const { req, action } = decisionTarget;
     if (action === 'Rejected' && !decisionRemarks.trim()) {
@@ -146,6 +246,17 @@ export default function InstructorLeaveView() {
     const remarks =
       decisionRemarks.trim() ||
       (action === 'Approved' ? 'Approved by Instructor' : '');
+
+    if (getAuthToken() && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(req.id)) {
+      try {
+        await firstgearApi.leaveRequests.review(req.id, action, remarks);
+      } catch (apiErr) {
+        setDecisionError(
+          apiErr instanceof Error ? apiErr.message : 'Failed to save decision.'
+        );
+        return;
+      }
+    }
 
     const next = learnerAbsences.map((r) =>
       r.id === req.id
@@ -168,7 +279,9 @@ export default function InstructorLeaveView() {
         : r
     );
 
-    saveLearnerAbsences(next);
+    if (!getAuthToken()) {
+      saveLearnerAbsences(next);
+    }
     setLearnerAbsences(next);
     setDecisionTarget(null);
     setDecisionRemarks('');
@@ -186,7 +299,7 @@ export default function InstructorLeaveView() {
       {toast && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toast} (Mock frontend state)</span>
+          <span>{toast}</span>
         </div>
       )}
 

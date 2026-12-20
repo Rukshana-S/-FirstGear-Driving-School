@@ -1,4 +1,4 @@
-﻿import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import EmptyState from '../../components/common/EmptyState';
 import PageHeader from '../../components/common/PageHeader';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -8,6 +8,11 @@ import {
   getLearnerByUserId,
   getLicencesForLearner,
 } from '../../data/csvQueries';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadLearners,
+  loadLicences,
+} from '../../data/firstgearStore';
 import type { CsvTestResult } from '../../types/csv';
 
 const RESULT_TONE: Record<CsvTestResult, BadgeTone> = {
@@ -19,12 +24,61 @@ const RESULT_TONE: Record<CsvTestResult, BadgeTone> = {
 
 export default function LearnerLicences() {
   const { user } = useAuth();
+  const [liveLearners, setLiveLearners] = useState(() => loadLearners());
+  const [liveLicences, setLiveLicences] = useState(() => loadLicences());
+
+  useEffect(() => {
+    const onSync = () => {
+      setLiveLearners(loadLearners());
+      setLiveLicences(loadLicences());
+    };
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  const liveLearner = user
+    ? liveLearners.find((l) => l.email.toLowerCase() === user.email.toLowerCase())
+    : null;
   const learner = user ? getLearnerByUserId(user.id) : null;
 
   const licences = useMemo(
     () => (learner ? getLicencesForLearner(learner.id) : []),
     [learner]
   );
+
+  if (liveLearner) {
+    const myLics = liveLicences.filter(
+      (lic) => lic.learnerName.toLowerCase() === liveLearner.name.toLowerCase()
+    );
+    return (
+      <div className="mx-auto max-w-5xl space-y-6">
+        <PageHeader
+          title="Licence Details"
+          description="Your driving licence application and test schedule status."
+        />
+        <div className="rounded-xl border border-slate-200 bg-white p-6">
+          <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+            <div>
+              <p className="text-xs text-[#374151]">Licence Status</p>
+              <p className="mt-1 font-semibold text-[#2D3A47]">{liveLearner.licenceStatus}</p>
+            </div>
+            <div>
+              <p className="text-xs text-[#374151]">Licence / Permit Number</p>
+              <p className="mt-1 font-semibold text-[#2D3A47]">
+                {liveLearner.licenceNumber || 'Not Assigned'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[#374151]">Scheduled Test Date</p>
+              <p className="mt-1 font-semibold text-[#2D3A47]">
+                {liveLearner.testDate || myLics[0]?.testDate || 'Not Scheduled'}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!learner) {
     return (

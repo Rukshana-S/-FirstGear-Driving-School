@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ROLES } from '../config/roles';
 import {
@@ -6,11 +6,14 @@ import {
   getAllCsvUsers,
 } from '../data/csvQueries';
 import { MOCK_AUTH_USERS, MOCK_MANAGED_USERS } from '../data/mockUsers';
+import { syncFromBackend } from '../data/firstgearStore';
+import { ApiError, firstgearApi, getAuthToken, setAuthToken } from '../services/apiClient';
 import type {
   AuthContextValue,
   MockUser,
   RegisterAdminInput,
   RegisterLearnerInput,
+  Role,
   User,
 } from '../types/auth';
 
@@ -73,6 +76,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(() => readStoredUser());
   const [authUsers, setAuthUsers] = useState<MockUser[]>(MOCK_AUTH_USERS);
 
+  useEffect(() => {
+    if (user && getAuthToken()) {
+      void syncFromBackend(user.role);
+    }
+  }, [user]);
+
   const hasAdminAccount = authUsers.some(
     (account) => account.role === ROLES.ADMIN
   );
@@ -83,6 +92,30 @@ export function AuthProvider({ children }: AuthProviderProps) {
    */
   const login = async (email: string, password: string): Promise<User> => {
     const normalizedEmail = email.trim().toLowerCase();
+
+    // Attempt backend JWT authentication first when API is running
+    try {
+      const authResult = await firstgearApi.login(normalizedEmail, password);
+      const sessionUser: User = {
+        id: authResult.user.id,
+        name: authResult.user.name,
+        email: authResult.user.email,
+        phone: authResult.user.phone,
+        role: authResult.user.role as Role,
+      };
+      setAuthToken(authResult.token);
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionUser));
+      setUser(sessionUser);
+      void syncFromBackend(sessionUser.role);
+      return sessionUser;
+    } catch (err) {
+      // If backend responded with an explicit auth error (401/403), surface it directly
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        throw err;
+      }
+      // Otherwise (network error / backend not started yet), fall back to local mock auth
+    }
+
     let matched = authUsers.find(
       (account) =>
         account.email.toLowerCase() === normalizedEmail &&
@@ -297,6 +330,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   };
 
   const logout = () => {
+    setAuthToken(null);
     localStorage.removeItem(AUTH_STORAGE_KEY);
     setUser(null);
   };

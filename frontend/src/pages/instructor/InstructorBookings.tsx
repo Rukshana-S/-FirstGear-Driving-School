@@ -1,20 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, MapPin, Navigation, Square } from 'lucide-react';
-import DataTable from '../../components/common/DataTable';
-import type { TableColumn } from '../../components/common/DataTable';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Eye,
+  List,
+  MapPin,
+  Navigation,
+  RefreshCw,
+  Search,
+  Square,
+} from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
 import PageHeader from '../../components/common/PageHeader';
-import SearchFilterBar from '../../components/common/SearchFilterBar';
+import StatCard from '../../components/common/StatCard';
 import StatusBadge from '../../components/common/StatusBadge';
-import type { BadgeTone } from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
-import {
-  getBookingsForInstructor,
-  getInstructorByUserId,
-  readStoredLessonRecords,
-} from '../../data/csvQueries';
-import type { JoinedInstructorBooking } from '../../data/csvQueries';
 import { loadFleetVehicles } from '../../data/fleetStore';
 import {
   clearVehicleGpsWatch,
@@ -22,29 +24,36 @@ import {
   stopLiveGpsForVehicle,
 } from '../../data/liveGpsService';
 import type { LiveGpsEntry } from '../../data/liveGpsService';
-import type { CsvBookingStatus } from '../../types/csv';
+import { firstgearApi } from '../../services/apiClient';
 
-const STATUS_TONE: Record<CsvBookingStatus, BadgeTone> = {
-  SCHEDULED: 'teal',
-  COMPLETED: 'emerald',
-  CANCELLED_EARLY: 'amber',
-  CANCELLED_LATE: 'rose',
-};
+interface DbInstructorBooking {
+  id: string;
+  learner_name: string;
+  lesson_type: string;
+  booking_date: string;
+  start_time: string;
+  end_time: string;
+  status: 'Scheduled' | 'Completed' | 'Rescheduled' | 'Cancelled';
+  vehicle_registration?: string;
+  vehicle_model?: string;
+  notes?: string;
+}
 
 export default function InstructorBookings() {
   const { user } = useAuth();
-  const instructor = user ? getInstructorByUserId(user.id) : null;
+  const [bookings, setBookings] = useState<DbInstructorBooking[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const bookings = useMemo(
-    () => (instructor ? getBookingsForInstructor(instructor.id) : []),
-    [instructor]
-  );
-  const lessonRecords = useMemo(() => readStoredLessonRecords(), []);
-
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [selected, setSelected] = useState<JoinedInstructorBooking | null>(null);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [selected, setSelected] = useState<DbInstructorBooking | null>(null);
+  const [actionMsg, setActionMsg] = useState('');
 
+  // GPS sharing
   const fleetVehicles = useMemo(() => loadFleetVehicles(), []);
   const [gpsVehicleReg, setGpsVehicleReg] = useState<string>(
     () => fleetVehicles[0]?.registrationNumber || ''
@@ -54,20 +63,33 @@ export default function InstructorBookings() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const watchIdRef = useRef<number | null>(null);
 
+  const loadBookings = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await firstgearApi.bookings.list();
+      setBookings(res as DbInstructorBooking[]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load assigned bookings.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
+    void loadBookings();
     return () => {
       clearVehicleGpsWatch(watchIdRef.current);
     };
-  }, []);
+  }, [loadBookings]);
 
   const handleStartGps = () => {
-    const vehicle = fleetVehicles.find(
-      (v) => v.registrationNumber === gpsVehicleReg
-    );
+    const vehicle = fleetVehicles.find((v) => v.registrationNumber === gpsVehicleReg);
     if (!vehicle) return;
     setGpsError(null);
     clearVehicleGpsWatch(watchIdRef.current);
-
     const id = startVehicleGpsWatch({
       registrationNumber: vehicle.registrationNumber,
       vehicleModel: vehicle.model,
@@ -77,11 +99,8 @@ export default function InstructorBookings() {
         setIsSharingGps(true);
         setGpsError(null);
       },
-      onError: (msg) => {
-        setGpsError(msg);
-      },
+      onError: (msg) => setGpsError(msg),
     });
-
     if (id !== null) {
       watchIdRef.current = id;
       setIsSharingGps(true);
@@ -91,288 +110,347 @@ export default function InstructorBookings() {
   const handleStopGps = () => {
     clearVehicleGpsWatch(watchIdRef.current);
     watchIdRef.current = null;
-    if (gpsVehicleReg) {
-      stopLiveGpsForVehicle(gpsVehicleReg);
-    }
+    if (gpsVehicleReg) stopLiveGpsForVehicle(gpsVehicleReg);
     setIsSharingGps(false);
-    setLiveGps(null);
+  };
+
+  const handleStatusUpdate = async (
+    bookingId: string,
+    status: 'Rescheduled' | 'Cancelled'
+  ) => {
+    try {
+      await firstgearApi.bookings.update(bookingId, { status });
+      setActionMsg(`Booking marked as ${status}.`);
+      setSelected(null);
+      await loadBookings();
+      window.setTimeout(() => setActionMsg(''), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update booking.');
+    }
   };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return bookings.filter((item) => {
-      const learnerName = item.learnerUser?.name.toLowerCase() || '';
-      const vehicleStr =
-        `${item.vehicle?.model || ''} ${item.vehicle?.registration_number || ''}`.toLowerCase();
+    return bookings.filter((b) => {
+      const date = String(b.booking_date).slice(0, 10);
       const matchesSearch =
         !q ||
-        learnerName.includes(q) ||
-        vehicleStr.includes(q) ||
-        item.booking.id.toLowerCase().includes(q);
-      const matchesStatus =
-        statusFilter === 'all' || item.booking.status === statusFilter;
-      return matchesSearch && matchesStatus;
+        b.learner_name.toLowerCase().includes(q) ||
+        b.lesson_type.toLowerCase().includes(q) ||
+        (b.vehicle_registration || '').toLowerCase().includes(q);
+      const matchesStatus = statusFilter === 'all' || b.status === statusFilter;
+      const matchesFrom = !fromDate || date >= fromDate;
+      const matchesTo = !toDate || date <= toDate;
+      return matchesSearch && matchesStatus && matchesFrom && matchesTo;
     });
-  }, [bookings, search, statusFilter]);
+  }, [bookings, search, statusFilter, fromDate, toDate]);
 
-  if (!instructor) {
-    return (
-      <div className="mx-auto max-w-4xl rounded-xl border border-slate-200 bg-white p-6">
-        <EmptyState title="Instructor profile not found" />
-      </div>
-    );
-  }
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, DbInstructorBooking[]>();
+    for (const b of filtered) {
+      const d = String(b.booking_date).slice(0, 10);
+      const list = map.get(d) || [];
+      list.push(b);
+      map.set(d, list);
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [filtered]);
 
-  const linkedRecord = selected
-    ? lessonRecords.find((r) => r.booking_id === selected.booking.id) ?? null
-    : null;
-
-  const columns: TableColumn<JoinedInstructorBooking>[] = [
-    {
-      key: 'date',
-      header: 'Date & Time',
-      render: (item) => (
-        <div>
-          <p className="font-medium text-[#2D3A47]">{item.date}</p>
-          <p className="text-xs text-[#374151]">
-            {item.startTime} – {item.endTime}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'learner',
-      header: 'Learner',
-      render: (item) => (
-        <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.learnerUser?.name || 'Unknown'}
-          </p>
-          <p className="text-xs text-[#374151]">
-            {item.learnerUser?.phone || '—'}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'vehicle',
-      header: 'Vehicle',
-      render: (item) =>
-        item.vehicle ? (
-          <div>
-            <p className="text-xs font-medium text-[#2D3A47]">
-              {item.vehicle.model}
-            </p>
-            <p className="text-[11px] text-[#374151]">
-              {item.vehicle.registration_number} · {item.vehicle.vehicle_type}
-            </p>
-          </div>
-        ) : (
-          <span className="text-xs text-[#374151]">Not assigned</span>
-        ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (item) => (
-        <StatusBadge
-          label={item.booking.status}
-          tone={STATUS_TONE[item.booking.status]}
-          dot
-        />
-      ),
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      headerClassName: 'text-right',
-      render: (item) => (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => setSelected(item)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>Details</span>
-          </button>
-        </div>
-      ),
-    },
-  ];
+  const upcomingCount = bookings.filter(
+    (b) => b.status === 'Scheduled' || b.status === 'Rescheduled'
+  ).length;
+  const completedCount = bookings.filter((b) => b.status === 'Completed').length;
+  const otherCount = bookings.filter(
+    (b) => b.status === 'Cancelled' || b.status === 'Rescheduled'
+  ).length;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <PageHeader
-        title="My Bookings"
-        description="Bookings assigned to your instructor profile."
-      />
-
-      {/* Live Lesson GPS Sharing (Device Geolocation watchPosition) */}
-      <div className="rounded-2xl border border-[#2D3A47]/15 bg-white p-4 shadow-xs">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex items-start gap-3">
-            <div
-              className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                isSharingGps
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : 'bg-[#FFF7E6] text-[#B46A72]'
-              }`}
-            >
-              <Navigation className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-[#2D3A47]">
-                  Live Lesson GPS Tracking
-                </h2>
-                {isSharingGps && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                    Active
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-[#2D3A47]/75">
-                {liveGps
-                  ? `Sharing ${liveGps.registrationNumber} · Lat ${liveGps.lat.toFixed(
-                      4
-                    )}, Lng ${liveGps.lng.toFixed(4)} (±${liveGps.accuracy}m)`
-                  : 'Select your lesson vehicle and start GPS to broadcast your device location to Admin Fleet Overview.'}
-              </p>
-              {gpsError && (
-                <p className="mt-1 text-xs font-semibold text-rose-600">
-                  {gpsError}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={gpsVehicleReg}
-              disabled={isSharingGps}
-              onChange={(e) => setGpsVehicleReg(e.target.value)}
-              aria-label="Select vehicle for live GPS"
-              className="rounded-xl border border-[#2D3A47]/15 bg-[#FFF7E6]/60 px-3 py-2 text-xs font-semibold text-[#2D3A47] focus:border-[#B46A72] focus:outline-none disabled:opacity-60"
-            >
-              {fleetVehicles.map((v) => (
-                <option key={v.id} value={v.registrationNumber}>
-                  {v.model} ({v.registrationNumber})
-                </option>
-              ))}
-            </select>
-
-            {!isSharingGps ? (
-              <button
-                type="button"
-                onClick={handleStartGps}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#B46A72] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9C565E] transition-colors cursor-pointer"
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                Start Lesson GPS
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleStopGps}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#2D3A47] px-4 py-2 text-xs font-semibold text-[#FFF7E6] hover:bg-[#1E2730] transition-colors cursor-pointer"
-              >
-                <Square className="h-3.5 w-3.5" />
-                Stop GPS
-              </button>
-            )}
-          </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <PageHeader
+          title="My Bookings"
+          description="View your assigned driving lessons, switch between list and schedule view, or share live GPS."
+        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-[#B46A72] text-white'
+                : 'border border-slate-200 bg-white text-[#2D3A47]'
+            }`}
+          >
+            <List className="h-3.5 w-3.5" /> List
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('calendar')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer ${
+              viewMode === 'calendar'
+                ? 'bg-[#B46A72] text-white'
+                : 'border border-slate-200 bg-white text-[#2D3A47]'
+            }`}
+          >
+            <CalendarDays className="h-3.5 w-3.5" /> Schedule
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadBookings()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#2D3A47] cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
 
-      <SearchFilterBar
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search by learner, vehicle, or booking ID..."
-        filters={
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total Bookings" value={bookings.length} detail="All assigned" icon={CalendarDays} tone="navy" />
+        <StatCard label="Upcoming" value={upcomingCount} detail="Scheduled & rescheduled" icon={Clock} tone="teal" />
+        <StatCard label="Completed" value={completedCount} detail="Finished lessons" icon={CheckCircle2} tone="emerald" />
+        <StatCard label="Cancelled / Rescheduled" value={otherCount} detail="Schedule changes" icon={CalendarDays} tone="amber" />
+      </div>
+
+      {/* Live GPS Sharing */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <MapPin className="h-4 w-4 text-[#B46A72]" />
+          <div>
+            <p className="text-sm font-semibold text-[#2D3A47]">Vehicle Live GPS Sharing</p>
+            <p className="text-xs text-[#374151]">
+              {isSharingGps && liveGps
+                ? `Active (${liveGps.lat.toFixed(4)}, ${liveGps.lng.toFixed(4)})`
+                : 'Share live device coordinates during lessons for Fleet Overview.'}
+            </p>
+            {gpsError && <p className="text-xs text-rose-700">{gpsError}</p>}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
           <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter by booking status"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-[#2D3A47] focus:border-[#B46A72] focus:outline-none"
+            value={gpsVehicleReg}
+            onChange={(e) => setGpsVehicleReg(e.target.value)}
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-[#2D3A47]"
           >
-            <option value="all">All Statuses</option>
-            <option value="SCHEDULED">SCHEDULED</option>
-            <option value="COMPLETED">COMPLETED</option>
-            <option value="CANCELLED_EARLY">CANCELLED_EARLY</option>
-            <option value="CANCELLED_LATE">CANCELLED_LATE</option>
+            {fleetVehicles.map((v) => (
+              <option key={v.id} value={v.registrationNumber}>
+                {v.model} ({v.registrationNumber})
+              </option>
+            ))}
           </select>
-        }
-      />
+          {!isSharingGps ? (
+            <button
+              type="button"
+              onClick={handleStartGps}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#B46A72] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#9C565E] cursor-pointer"
+            >
+              <Navigation className="h-3.5 w-3.5" /> Start GPS
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleStopGps}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#2D3A47] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+            >
+              <Square className="h-3.5 w-3.5" /> Stop GPS
+            </button>
+          )}
+        </div>
+      </div>
 
-      <DataTable
-        columns={columns}
-        data={filtered}
-        keyExtractor={(item) => item.booking.id}
-        emptyTitle="No bookings match your filters"
-      />
+      {actionMsg && (
+        <div className="rounded-xl border border-[#A8B58A] bg-[#A8B58A]/20 px-4 py-2.5 text-xs font-medium text-[#2D3A47]">
+          {actionMsg}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          {error}
+        </div>
+      )}
 
+      {/* Filters */}
+      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:grid-cols-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search learner, lesson, vehicle..."
+            className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-xs text-[#2D3A47] focus:border-[#B46A72] focus:outline-none"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-[#2D3A47]"
+        >
+          <option value="all">All Statuses</option>
+          <option value="Scheduled">Scheduled</option>
+          <option value="Completed">Completed</option>
+          <option value="Rescheduled">Rescheduled</option>
+          <option value="Cancelled">Cancelled</option>
+        </select>
+        <input
+          type="date"
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+          aria-label="From Date"
+          className="rounded-xl border border-slate-200 px-3 py-2 text-xs text-[#2D3A47]"
+        />
+        <input
+          type="date"
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+          aria-label="To Date"
+          className="rounded-xl border border-slate-200 px-3 py-2 text-xs text-[#2D3A47]"
+        />
+      </div>
+
+      {/* List or Schedule View */}
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white">
+          <EmptyState
+            title="No assigned bookings found"
+            description="Bookings assigned to you in PostgreSQL will appear here."
+          />
+        </div>
+      ) : viewMode === 'list' ? (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-[#FFF7E6] text-xs uppercase text-[#2D3A47]">
+                <th className="px-4 py-3 font-semibold">Learner</th>
+                <th className="px-4 py-3 font-semibold">Lesson Type</th>
+                <th className="px-4 py-3 font-semibold">Date & Time</th>
+                <th className="px-4 py-3 font-semibold">Vehicle</th>
+                <th className="px-4 py-3 font-semibold">Status</th>
+                <th className="px-4 py-3 font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((b) => (
+                <tr key={b.id} className="hover:bg-[#FFF7E6]/40">
+                  <td className="px-4 py-3 font-medium text-[#2D3A47]">
+                    {b.learner_name}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-[#374151]">{b.lesson_type}</td>
+                  <td className="px-4 py-3 text-xs text-[#2D3A47]">
+                    {String(b.booking_date).slice(0, 10)} · {String(b.start_time).slice(0, 5)} –{' '}
+                    {String(b.end_time).slice(0, 5)}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-[#374151]">
+                    {b.vehicle_registration || 'Unassigned'}
+                  </td>
+                  <td className="px-4 py-3">
+                    <StatusBadge
+                      label={b.status}
+                      tone={
+                        b.status === 'Completed'
+                          ? 'emerald'
+                          : b.status === 'Cancelled'
+                            ? 'rose'
+                            : b.status === 'Rescheduled'
+                              ? 'amber'
+                              : 'teal'
+                      }
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setSelected(b)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#2D3A47] hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> View
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groupedByDate.map(([date, list]) => (
+            <div key={date} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <h3 className="mb-3 text-sm font-bold text-[#2D3A47]">{date}</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {list.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSelected(b)}
+                    className="rounded-xl border border-slate-200 bg-[#FFF7E6]/50 p-3 text-left hover:border-[#B46A72] cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#B46A72]">
+                        {String(b.start_time).slice(0, 5)} – {String(b.end_time).slice(0, 5)}
+                      </span>
+                      <StatusBadge label={b.status} tone="teal" />
+                    </div>
+                    <p className="mt-1 font-semibold text-[#2D3A47]">{b.learner_name}</p>
+                    <p className="text-xs text-[#374151]">
+                      {b.lesson_type} · {b.vehicle_registration || 'Unassigned'}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Booking Details Modal */}
       <Modal
         isOpen={Boolean(selected)}
-        title="Booking Details"
-        subtitle={selected ? `Booking ID: ${selected.booking.id}` : undefined}
         onClose={() => setSelected(null)}
+        title="Booking Details"
       >
         {selected && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 rounded-xl bg-[#FFF7E6] p-4 sm:grid-cols-2">
-              <div>
-                <p className="text-xs text-[#374151]">Date &amp; Time</p>
-                <p className="text-sm font-medium text-[#2D3A47]">
-                  {selected.date} · {selected.startTime} – {selected.endTime}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#374151]">Status</p>
-                <div className="mt-1">
-                  <StatusBadge
-                    label={selected.booking.status}
-                    tone={STATUS_TONE[selected.booking.status]}
-                  />
-                </div>
-              </div>
+          <div className="space-y-4 text-sm text-[#2D3A47]">
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-[#FFF7E6] p-4">
               <div>
                 <p className="text-xs text-[#374151]">Learner</p>
-                <p className="text-sm font-medium text-[#2D3A47]">
-                  {selected.learnerUser?.name || 'Unknown'}
-                </p>
-                <p className="text-xs text-[#374151]">
-                  {selected.learnerUser?.phone || '—'}
+                <p className="font-semibold">{selected.learner_name}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#374151]">Lesson Type</p>
+                <p className="font-semibold">{selected.lesson_type}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#374151]">Date & Time</p>
+                <p className="font-semibold">
+                  {String(selected.booking_date).slice(0, 10)} ·{' '}
+                  {String(selected.start_time).slice(0, 5)}–{String(selected.end_time).slice(0, 5)}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-[#374151]">Vehicle</p>
-                <p className="text-sm font-medium text-[#2D3A47]">
-                  {selected.vehicle
-                    ? `${selected.vehicle.model} (${selected.vehicle.registration_number})`
-                    : 'Not assigned'}
+                <p className="font-semibold">
+                  {selected.vehicle_registration
+                    ? `${selected.vehicle_model || ''} (${selected.vehicle_registration})`
+                    : 'Unassigned'}
                 </p>
-                {selected.vehicle && (
-                  <p className="text-xs text-[#374151]">
-                    Type: {selected.vehicle.vehicle_type}
-                  </p>
-                )}
               </div>
             </div>
-
-            {linkedRecord && (
-              <div className="rounded-xl border border-slate-200 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#B46A72]">
-                  Linked Lesson Record
-                </p>
-                <p className="mt-2 text-sm font-medium text-[#2D3A47]">
-                  Topics: {linkedRecord.topics}
-                </p>
-                <p className="mt-1 text-xs text-[#2D3A47]">
-                  Remarks: {linkedRecord.remarks || '—'} · Rating:{' '}
-                  {linkedRecord.rating}/5
-                </p>
+            {(selected.status === 'Scheduled' || selected.status === 'Rescheduled') && (
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => void handleStatusUpdate(selected.id, 'Rescheduled')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#2D3A47] hover:bg-slate-50 cursor-pointer"
+                >
+                  Request Reschedule
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStatusUpdate(selected.id, 'Cancelled')}
+                  className="rounded-lg bg-[#B46A72] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#9C565E] cursor-pointer"
+                >
+                  Cancel Lesson
+                </button>
               </div>
             )}
           </div>

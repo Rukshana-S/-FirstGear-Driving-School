@@ -1,0 +1,15 @@
+-- =============================================================================
+-- Rollback Reference for 002_reconcile_schema.sql (Manual Execution Only)
+-- =============================================================================
+-- Restore from backup if full rollback is needed:
+--   psql -h localhost -p 5432 -U postgres -d firstgear -f backend/backups/firstgear_pre_002.sql
+--
+-- Or revert schema additions manually:
+-- DROP TABLE IF EXISTS lesson_records;
+-- ALTER TABLE attendance_records DROP COLUMN IF EXISTS course_name, DROP COLUMN IF EXISTS lesson_time;
+-- ALTER TABLE leave_requests DROP COLUMN IF EXISTS decision_history, DROP COLUMN IF EXISTS admin_override, DROP COLUMN IF EXISTS admin_override_reason;
+-- ALTER TABLE vehicle_documents DROP COLUMN IF EXISTS file_name;
+-- ALTER TABLE maintenance_records DROP COLUMN IF EXISTS start_date, DROP COLUMN IF EXISTS expected_completion_date, DROP COLUMN IF EXISTS actual_completion_date, DROP COLUMN IF EXISTS remarks;
+-- ALTER TABLE vehicles DROP COLUMN IF EXISTS last_service_date, DROP COLUMN IF EXISTS next_service_date, DROP COLUMN IF EXISTS live_location, DROP COLUMN IF EXISTS lat, DROP COLUMN IF EXISTS lng;
+-- ALTER TABLE instructors DROP COLUMN IF EXISTS qualification;
+-- ALTER TABLE learners DROP COLUMN IF EXISTS date_of_birth, DROP COLUMN IF EXISTS transmission_preference, DROP COLUMN IF EXISTS preferred_start_date;

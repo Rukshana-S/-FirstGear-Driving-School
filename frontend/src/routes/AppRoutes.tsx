@@ -10,18 +10,20 @@ import Attendance from '../pages/Attendance';
 import Bookings from '../pages/Bookings';
 import Courses from '../pages/Courses';
 import Dashboard from '../pages/Dashboard';
+import DriverReadiness from '../pages/DriverReadiness';
+import FirstGearIntelligence from '../pages/FirstGearIntelligence';
 import Home from '../pages/Home';
 import Instructors from '../pages/Instructors';
 import LearnerAssignment from '../pages/LearnerAssignment';
 import LearnerRegister from '../pages/LearnerRegister';
 import Learners from '../pages/Learners';
 import LeaveManagement from '../pages/LeaveManagement';
-import LicenceTracking from '../pages/LicenceTracking';
 import Login from '../pages/Login';
 import ModulePlaceholder from '../pages/ModulePlaceholder';
 import NotFound from '../pages/NotFound';
 import Payments from '../pages/Payments';
 import Settings from '../pages/Settings';
+import SetupPassword from '../pages/SetupPassword';
 import FleetDocuments from '../pages/fleet/FleetDocuments';
 import FleetMaintenance from '../pages/fleet/FleetMaintenance';
 import FleetOverview from '../pages/fleet/FleetOverview';
@@ -32,7 +34,6 @@ import InstructorLessonRecords from '../pages/instructor/InstructorLessonRecords
 import InstructorProfile from '../pages/instructor/InstructorProfile';
 import LearnerBookings from '../pages/learner/LearnerBookings';
 import LearnerCourses from '../pages/learner/LearnerCourses';
-import LearnerLicences from '../pages/learner/LearnerLicences';
 import LearnerPayments from '../pages/learner/LearnerPayments';
 import LearnerProfile from '../pages/learner/LearnerProfile';
 import LearnerProgress from '../pages/learner/LearnerProgress';
@@ -71,7 +72,11 @@ function renderPageForPath(path: string, role?: Role): ReactElement {
       case '/bookings':
         return <Bookings />;
       case '/attendance':
-        return <Attendance />;
+        return hasPermission(role, 'attendance:view') ? (
+          <Attendance />
+        ) : (
+          <Navigate to="/dashboard" replace />
+        );
       case '/leave-management':
         return hasPermission(role, 'leave:manage') ? (
           <LeaveManagement />
@@ -105,8 +110,14 @@ function renderPageForPath(path: string, role?: Role): ReactElement {
         );
       case '/payments':
         return <Payments />;
-      case '/licence-tracking':
-        return <LicenceTracking />;
+      case '/driver-readiness':
+        return <DriverReadiness />;
+      case '/intelligence':
+        return hasPermission(role, 'analytics:view_all') ? (
+          <FirstGearIntelligence />
+        ) : (
+          <Navigate to="/dashboard" replace />
+        );
       case '/settings':
         return <Settings />;
       default:
@@ -126,6 +137,14 @@ function renderPageForPath(path: string, role?: Role): ReactElement {
         return <InstructorAttendance />;
       case '/leave-management':
         return <LeaveManagement />;
+      case '/driver-readiness':
+        return <DriverReadiness />;
+      case '/intelligence':
+        return hasPermission(role, 'analytics:view_self') ? (
+          <FirstGearIntelligence />
+        ) : (
+          <Navigate to="/dashboard" replace />
+        );
       case '/my-profile':
         return <InstructorProfile />;
       default:
@@ -143,8 +162,8 @@ function renderPageForPath(path: string, role?: Role): ReactElement {
         return <LearnerProgress />;
       case '/payments':
         return <LearnerPayments />;
-      case '/licence-details':
-        return <LearnerLicences />;
+      case '/driver-readiness':
+        return <DriverReadiness />;
       case '/my-absence-requests':
         return <LeaveManagement />;
       case '/my-profile':
@@ -210,6 +229,8 @@ export default function AppRoutes() {
           </PublicOnlyRoute>
         }
       />
+
+      <Route path="/setup-password" element={<SetupPassword />} />
 
       <Route
         path="/register"

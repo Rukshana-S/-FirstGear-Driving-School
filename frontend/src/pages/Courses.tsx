@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Eye, Pencil, Plus, Power } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
@@ -10,7 +10,14 @@ import SearchFilterBar from '../components/common/SearchFilterBar';
 import StatusBadge from '../components/common/StatusBadge';
 import { hasPermission } from '../config/permissions';
 import { useAuth } from '../context/AuthContext';
-import { MOCK_COURSES, MOCK_LEARNERS } from '../data/mockAdminData';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadCourses,
+  loadLearners,
+  saveCourses,
+  syncFromBackend,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type { CourseRecord, VehicleCategory } from '../types/admin';
 
 interface CourseFormState {
@@ -36,7 +43,18 @@ const DEFAULT_FORM: CourseFormState = {
 export default function Courses() {
   const { user: currentUser } = useAuth();
   const canManageCourses = hasPermission(currentUser?.role, 'courses:manage');
-  const [courses, setCourses] = useState<CourseRecord[]>(MOCK_COURSES);
+  const [courses, setCourses] = useState<CourseRecord[]>(() => loadCourses());
+  const learners = useMemo(() => loadLearners(), []);
+
+  useEffect(() => {
+    const onSync = () => setCourses(loadCourses());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  useEffect(() => {
+    saveCourses(courses);
+  }, [courses]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -81,9 +99,32 @@ export default function Courses() {
     setIsFormOpen(true);
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!form.title.trim()) return;
+
+    if (getAuthToken()) {
+      try {
+        if (editing) {
+          await firstgearApi.courses.update(editing.id, {
+            ...form,
+            title: form.title.trim(),
+          });
+        } else {
+          await firstgearApi.courses.create({
+            ...form,
+            title: form.title.trim(),
+          });
+        }
+        await syncFromBackend(currentUser?.role);
+        setCourses(loadCourses());
+        setIsFormOpen(false);
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to save course to PostgreSQL.');
+        return;
+      }
+    }
 
     if (editing) {
       setCourses((prev) =>
@@ -105,15 +146,24 @@ export default function Courses() {
     setIsFormOpen(false);
   };
 
-  const toggleStatus = (courseId: string) => {
+  const toggleStatus = async (courseId: string) => {
+    const target = courses.find((c) => c.id === courseId);
+    if (!target) return;
+    const nextStatus = target.status === 'Active' ? 'Inactive' : 'Active';
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.courses.update(courseId, { status: nextStatus });
+        await syncFromBackend(currentUser?.role);
+        setCourses(loadCourses());
+        return;
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Failed to update course status.');
+        return;
+      }
+    }
     setCourses((prev) =>
       prev.map((item) =>
-        item.id === courseId
-          ? {
-              ...item,
-              status: item.status === 'Active' ? 'Inactive' : 'Active',
-            }
-          : item
+        item.id === courseId ? { ...item, status: nextStatus } : item
       )
     );
   };
@@ -124,12 +174,7 @@ export default function Courses() {
       header: 'Course',
       render: (item) => (
         <div>
-          <p className="font-medium text-[#2D3A47]">
-            {item.title}{' '}
-            <span className="ml-1 text-xs font-normal text-[#374151]">
-              {item.id}
-            </span>
-          </p>
+          <p className="font-medium text-[#2D3A47]">{item.title}</p>
           <p className="line-clamp-1 text-xs text-[#374151]">
             {item.description}
           </p>
@@ -221,7 +266,7 @@ export default function Courses() {
   ];
 
   const enrolledLearners = viewing
-    ? MOCK_LEARNERS.filter((l) => l.courseName === viewing.title)
+    ? learners.filter((l) => l.courseName === viewing.title)
     : [];
 
   return (
@@ -299,7 +344,7 @@ export default function Courses() {
                       {item.title}
                     </h3>
                     <p className="text-xs text-[#374151]">
-                      {item.id} · {item.vehicleCategory}
+                      {item.vehicleCategory}
                     </p>
                   </div>
                   <StatusBadge
@@ -467,7 +512,7 @@ export default function Courses() {
       <Modal
         isOpen={Boolean(viewing)}
         title={viewing?.title || 'Course Details'}
-        subtitle={viewing ? `${viewing.id} · ${viewing.vehicleCategory}` : undefined}
+        subtitle={viewing ? viewing.vehicleCategory : undefined}
         onClose={() => setViewing(null)}
       >
         {viewing && (

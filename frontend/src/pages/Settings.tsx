@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   CheckCircle2,
@@ -26,7 +26,13 @@ import { hasPermission } from '../config/permissions';
 import { ROLE_META, ROLES } from '../config/roles';
 import { useAuth } from '../context/AuthContext';
 import { appendAdminCreatedInstructorRecords } from '../data/csvQueries';
-import { MOCK_MANAGED_USERS } from '../data/mockUsers';
+import {
+  FIRSTGEAR_SYNC_EVENT,
+  loadManagedUsers,
+  saveManagedUsers,
+  syncFromBackend,
+} from '../data/firstgearStore';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
 import type { Role } from '../types/auth';
 import type { AccountStatus, ManagedUser, UserFormValues } from '../types/user';
 import ModulePlaceholder from './ModulePlaceholder';
@@ -50,7 +56,18 @@ export default function Settings() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('users');
 
   // User Management state
-  const [users, setUsers] = useState<ManagedUser[]>(MOCK_MANAGED_USERS);
+  const [users, setUsers] = useState<ManagedUser[]>(() => loadManagedUsers());
+  const [apiError, setApiError] = useState('');
+
+  useEffect(() => {
+    const onSync = () => setUsers(loadManagedUsers());
+    window.addEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(FIRSTGEAR_SYNC_EVENT, onSync);
+  }, []);
+
+  useEffect(() => {
+    saveManagedUsers(users);
+  }, [users]);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | Role>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | AccountStatus>('all');
@@ -103,72 +120,106 @@ export default function Settings() {
     setIsModalOpen(true);
   };
 
-  const handleSaveUser = (values: UserFormValues) => {
+  const handleSaveUser = async (values: UserFormValues) => {
+    setApiError('');
     if (editingUser) {
-      setUsers((prev) =>
-        prev.map((item) => {
-          if (item.id !== editingUser.id) return item;
-          // Protect Admin role & status even if values were tampered with
-          if (item.role === ROLES.ADMIN) {
-            return {
-              ...item,
+      const payload =
+        editingUser.role === ROLES.ADMIN
+          ? { name: values.name, email: values.email, phone: values.phone }
+          : {
               name: values.name,
               email: values.email,
               phone: values.phone,
+              role: values.role,
+              status: values.status === 'inactive' ? 'Inactive' : 'Active',
             };
-          }
-          return { ...item, ...values };
-        })
-      );
+      if (getAuthToken()) {
+        try {
+          await firstgearApi.users.update(editingUser.id, payload);
+          await syncFromBackend(currentUser?.role);
+          setUsers(loadManagedUsers());
+        } catch (err) {
+          setApiError(err instanceof Error ? err.message : 'Failed to update user in PostgreSQL.');
+          return;
+        }
+      } else {
+        setUsers((prev) =>
+          prev.map((item) => {
+            if (item.id !== editingUser.id) return item;
+            if (item.role === ROLES.ADMIN) {
+              return { ...item, name: values.name, email: values.email, phone: values.phone };
+            }
+            return { ...item, ...values };
+          })
+        );
+      }
     } else {
       const safeRole: Role =
         values.role === ROLES.ADMIN ? ROLES.STAFF : values.role;
-      const newUserId = `usr-${Date.now()}`;
-      const newUser: ManagedUser = {
-        id: newUserId,
-        ...values,
-        role: safeRole,
-        joinedAt: new Date().toISOString().slice(0, 10),
-      };
-
-      if (safeRole === ROLES.INSTRUCTOR) {
-        appendAdminCreatedInstructorRecords(
-          {
-            id: newUserId,
+      if (getAuthToken()) {
+        try {
+          await firstgearApi.users.create({
             name: values.name,
             email: values.email,
-            role: 'INSTRUCTOR',
-            phone: values.phone,
-          },
-          {
-            id: `ins-${Date.now()}`,
-            user_id: newUserId,
-            gender: values.gender || 'MALE',
-            qualification: values.qualification?.trim() || 'LMV',
-            status: values.status === 'active' ? 'ACTIVE' : 'INACTIVE',
-          }
-        );
+            phone: values.phone || '0000000000',
+            role: safeRole,
+            status: values.status === 'inactive' ? 'Inactive' : 'Active',
+          });
+          await syncFromBackend(currentUser?.role);
+          setUsers(loadManagedUsers());
+        } catch (err) {
+          setApiError(err instanceof Error ? err.message : 'Failed to create user in PostgreSQL.');
+          return;
+        }
+      } else {
+        const newUserId = `usr-${Date.now()}`;
+        const newUser: ManagedUser = {
+          id: newUserId,
+          ...values,
+          role: safeRole,
+          joinedAt: new Date().toISOString().slice(0, 10),
+        };
+        if (safeRole === ROLES.INSTRUCTOR) {
+          appendAdminCreatedInstructorRecords(
+            { id: newUserId, name: values.name, email: values.email, role: 'INSTRUCTOR', phone: values.phone },
+            {
+              id: `ins-${Date.now()}`,
+              user_id: newUserId,
+              gender: values.gender || 'MALE',
+              qualification: values.qualification?.trim() || 'LMV',
+              status: values.status === 'active' ? 'ACTIVE' : 'INACTIVE',
+            }
+          );
+        }
+        setUsers((prev) => [newUser, ...prev]);
       }
-
-      setUsers((prev) => [newUser, ...prev]);
     }
     setIsModalOpen(false);
     setEditingUser(null);
   };
 
-  const handleToggleStatus = (target: ManagedUser) => {
+  const handleToggleStatus = async (target: ManagedUser) => {
     if (!canToggleStatus) return;
-    // Admin cannot deactivate self or any other Admin account
     if (target.id === currentUser?.id || target.role === ROLES.ADMIN) {
       return;
+    }
+    setApiError('');
+    const nextDbStatus = target.status === 'active' ? 'Inactive' : 'Active';
+    if (getAuthToken()) {
+      try {
+        await firstgearApi.users.update(target.id, { status: nextDbStatus });
+        await syncFromBackend(currentUser?.role);
+        setUsers(loadManagedUsers());
+        return;
+      } catch (err) {
+        setApiError(err instanceof Error ? err.message : 'Failed to update user status.');
+        return;
+      }
     }
     setUsers((prev) =>
       prev.map((item) =>
         item.id === target.id
-          ? {
-              ...item,
-              status: item.status === 'active' ? 'inactive' : 'active',
-            }
+          ? { ...item, status: item.status === 'active' ? 'inactive' : 'active' }
           : item
       )
     );
@@ -363,6 +414,11 @@ export default function Settings() {
 
       {activeTab === 'users' && (
         <div className="space-y-5">
+          {apiError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+              {apiError}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label="Total Users"

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { CreditCard, DollarSign, Plus, Receipt, RotateCcw } from 'lucide-react';
+import { CreditCard, IndianRupee, Plus, Receipt, RotateCcw } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
 import type { TableColumn } from '../components/common/DataTable';
 import Modal from '../components/common/Modal';
@@ -253,16 +253,16 @@ export default function Payments() {
         return (
           <div>
             <p className="font-medium text-[#2D3A47]">
-              ${item.amountPaid}{' '}
+              ₹{item.amountPaid}{' '}
               <span className="text-xs font-normal text-[#374151]">
-                / ${item.totalFee}
+                / ₹{item.totalFee}
               </span>
             </p>
             <p className="text-xs text-[#374151]">
               {item.status === 'Refunded'
                 ? 'Refunded'
                 : balance > 0
-                  ? `$${balance} outstanding`
+                  ? `₹${balance} outstanding`
                   : 'Settled'}
             </p>
           </div>
@@ -364,13 +364,13 @@ export default function Payments() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
           label="Total Collected"
-          value={`$${totals.collected.toLocaleString()}`}
-          icon={DollarSign}
+          value={`₹${totals.collected.toLocaleString()}`}
+          icon={IndianRupee}
           tone="emerald"
         />
         <StatCard
           label="Outstanding Balance"
-          value={`$${totals.outstanding.toLocaleString()}`}
+          value={`₹${totals.outstanding.toLocaleString()}`}
           icon={CreditCard}
           tone="amber"
         />
@@ -476,7 +476,7 @@ export default function Payments() {
             </div>
             <div>
               <label className="block text-sm font-medium text-[#2D3A47]">
-                Total Fee ($)
+                Total Fee (₹)
               </label>
               <input
                 type="number"
@@ -493,7 +493,7 @@ export default function Payments() {
             </div>
             <div>
               <label className="block text-sm font-medium text-[#2D3A47]">
-                Amount Paid ($)
+                Amount Paid (₹)
               </label>
               <input
                 type="number"

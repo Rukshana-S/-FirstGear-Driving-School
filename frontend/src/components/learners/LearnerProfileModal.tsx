@@ -151,7 +151,7 @@ export default function LearnerProfileModal({
               <div className="rounded-xl border border-slate-200/80 bg-[#FFF7E6] p-3.5">
                 <p className="text-xs text-[#374151]">Outstanding Balance</p>
                 <p className="mt-1 text-lg font-semibold text-[#2D3A47]">
-                  ${outstandingBalance.toLocaleString()}
+                  ₹{outstandingBalance.toLocaleString()}
                 </p>
                 <div className="mt-1">
                   <StatusBadge
@@ -481,19 +481,19 @@ export default function LearnerProfileModal({
               <div>
                 <p className="text-xs text-[#374151]">Total Fee</p>
                 <p className="font-semibold text-[#2D3A47]">
-                  ${learner.totalFee}
+                  ₹{learner.totalFee}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-[#374151]">Amount Paid</p>
                 <p className="font-semibold text-emerald-700">
-                  ${learner.amountPaid}
+                  ₹{learner.amountPaid}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-[#374151]">Outstanding</p>
                 <p className="font-semibold text-rose-700">
-                  ${outstandingBalance}
+                  ₹{outstandingBalance}
                 </p>
               </div>
             </div>
@@ -511,7 +511,7 @@ export default function LearnerProfileModal({
                   >
                     <div>
                       <p className="font-medium text-[#2D3A47]">
-                        ${p.amountPaid} paid ({p.method})
+                        ₹{p.amountPaid} paid ({p.method})
                       </p>
                       <p className="text-xs text-[#374151]">
                         {p.date} · {p.id}

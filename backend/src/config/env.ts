@@ -15,6 +15,7 @@ interface EnvConfig {
   };
   jwtSecret: string;
   clientUrl: string;
+  demoLoginEnabled: boolean;
   smtp: {
     host: string;
     port: number;
@@ -34,7 +35,7 @@ function validateEnv(): EnvConfig {
   if (missing.length > 0) {
     throw new Error(
       `Missing required backend environment variables: ${missing.join(', ')}. ` +
-        'Configure them in backend/.env using backend/.env.example as a template.'
+      'Configure them in backend/.env using backend/.env.example as a template.'
     );
   }
 
@@ -66,18 +67,20 @@ function validateEnv(): EnvConfig {
     },
     jwtSecret: (process.env.JWT_SECRET || '').trim(),
     clientUrl: (process.env.CLIENT_URL || 'http://localhost:5173').trim(),
+    demoLoginEnabled:
+      nodeEnv !== 'production' && process.env.DEMO_LOGIN_ENABLED === 'true',
     smtp:
       process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
         ? {
-            host: process.env.SMTP_HOST.trim(),
-            port: Number(process.env.SMTP_PORT || 587),
-            secure: process.env.SMTP_SECURE === 'true',
-            user: process.env.SMTP_USER.trim(),
-            pass: process.env.SMTP_PASS,
-            from: (
-              process.env.SMTP_FROM || `FirstGear Driving School <${process.env.SMTP_USER.trim()}>`
-            ).trim(),
-          }
+          host: process.env.SMTP_HOST.trim(),
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: process.env.SMTP_SECURE === 'true',
+          user: process.env.SMTP_USER.trim(),
+          pass: process.env.SMTP_PASS,
+          from: (
+            process.env.SMTP_FROM || `FirstGear Driving School <${process.env.SMTP_USER.trim()}>`
+          ).trim(),
+        }
         : null,
   };
 }

@@ -53,22 +53,41 @@ router.post('/', requireRoles('admin', 'instructor'), async (req: AuthenticatedR
   try {
     const parsed = attendanceSchema.parse(req.body);
     if (req.user!.role === 'instructor') {
-      if (parsed.attendanceScope !== 'LEARNER' || !parsed.bookingId) {
+      if (parsed.attendanceScope !== 'LEARNER' || (!parsed.bookingId && !parsed.learnerId)) {
         throw new HttpError(
           403,
-          'Instructors can only mark learner lesson attendance against an assigned booking.'
+          'Instructors can only mark learner lesson attendance for an assigned booking or allocated learner.'
         );
       }
-      const bookingCheck = await query(
-        `SELECT b.id
-         FROM bookings b
-         JOIN instructors i ON i.id = b.instructor_id
-         WHERE b.id = $1 AND (i.user_id = $2 OR LOWER(i.email) = LOWER($3))
-         LIMIT 1`,
-        [parsed.bookingId, req.user!.userId, req.user!.email]
-      );
-      if (!bookingCheck.rows[0]) {
-        throw new HttpError(403, 'You can only mark attendance for your own assigned bookings.');
+      if (parsed.bookingId) {
+        const bookingCheck = await query(
+          `SELECT b.id
+           FROM bookings b
+           JOIN instructors i ON i.id = b.instructor_id
+           WHERE b.id = $1 AND (i.user_id = $2 OR LOWER(i.email) = LOWER($3))
+           LIMIT 1`,
+          [parsed.bookingId, req.user!.userId, req.user!.email]
+        );
+        if (!bookingCheck.rows[0]) {
+          throw new HttpError(403, 'You can only mark attendance for your own assigned bookings.');
+        }
+      } else if (parsed.learnerId) {
+        const learnerCheck = await query(
+          `SELECT l.id
+           FROM learners l
+           JOIN instructors i ON i.id = l.primary_instructor_id
+           WHERE l.id = $1 AND (i.user_id = $2 OR LOWER(i.email) = LOWER($3))
+           UNION
+           SELECT b.learner_id AS id
+           FROM bookings b
+           JOIN instructors i ON i.id = b.instructor_id
+           WHERE b.learner_id = $1 AND (i.user_id = $2 OR LOWER(i.email) = LOWER($3))
+           LIMIT 1`,
+          [parsed.learnerId, req.user!.userId, req.user!.email]
+        );
+        if (!learnerCheck.rows[0]) {
+          throw new HttpError(403, 'You can only mark attendance for your own allocated learners.');
+        }
       }
     }
 

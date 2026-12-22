@@ -83,6 +83,11 @@ export const firstgearApi = {
       '/auth/login',
       { method: 'POST', body: JSON.stringify({ email, password }) }
     ),
+  demoLogin: (role: 'admin' | 'staff' | 'instructor' | 'learner') =>
+    apiRequest<{ token: string; user: { id: string; name: string; email: string; phone?: string; role: string } }>(
+      '/auth/demo-login',
+      { method: 'POST', body: JSON.stringify({ role }) }
+    ),
   me: () =>
     apiRequest<{ user: { id: string; name: string; email: string; phone?: string; role: string } }>(
       '/auth/me'
@@ -153,12 +158,12 @@ export const firstgearApi = {
       body:
         | { action: 'cancel'; notes?: string }
         | {
-            action: 'reschedule';
-            bookingDate: string;
-            startTime: string;
-            endTime: string;
-            notes?: string;
-          }
+          action: 'reschedule';
+          bookingDate: string;
+          startTime: string;
+          endTime: string;
+          notes?: string;
+        }
     ) =>
       apiRequest<unknown>(`/bookings/${id}/learner-action`, {
         method: 'PATCH',
@@ -244,5 +249,17 @@ export const firstgearApi = {
       const queryStr = qs.toString();
       return `${API_BASE_URL}/analytics/employee-performance/export${queryStr ? `?${queryStr}` : ''}`;
     },
+    fleet: (params: Record<string, string | number | undefined>) => {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== '' && v !== 'all') {
+          qs.set(k, String(v));
+        }
+      }
+      const queryStr = qs.toString();
+      return apiRequest<unknown>(`/analytics/fleet${queryStr ? `?${queryStr}` : ''}`);
+    },
+    fleetVehicleDetails: (vehicleId: string) =>
+      apiRequest<unknown>(`/analytics/fleet/vehicles/${vehicleId}`),
   },
 };

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
-  BarChart3,
   CheckCircle2,
   Download,
   Filter,
@@ -17,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import Modal from '../components/common/Modal';
+import FleetAnalyticsView from '../components/analytics/fleet/FleetAnalyticsView';
 import { ROLES } from '../config/roles';
 import { useAuth } from '../context/AuthContext';
 import { firstgearApi, getAuthToken } from '../services/apiClient';
@@ -217,9 +217,9 @@ export default function FirstGearIntelligence() {
   const { user } = useAuth();
   const isAdmin = user?.role === ROLES.ADMIN;
 
-  const [activeModule, setActiveModule] = useState<
-    'employee' | 'learner' | 'fleet' | 'financial'
-  >('employee');
+  const [activeModule, setActiveModule] = useState<'employee' | 'fleet'>(
+    'employee'
+  );
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -343,12 +343,16 @@ export default function FirstGearIntelligence() {
             <span>FirstGear Intelligence</span>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#190019]">
-            {isAdmin
+            {activeModule === 'fleet'
+              ? 'Fleet Intelligence & Vehicle Analytics'
+              : isAdmin
               ? 'Employee Performance Analytics'
               : 'My Performance Intelligence'}
           </h1>
           <p className="mt-1 text-sm text-[#522B5B]">
-            {isAdmin
+            {activeModule === 'fleet'
+              ? 'Live PostgreSQL-backed vehicle revenue, maintenance expenditure, utilisation trends, and document expiry monitoring.'
+              : isAdmin
               ? 'Live PostgreSQL-backed instructor scoring, weighted rankings, trend diagnostics, and actionable coaching insights.'
               : 'Your personal teaching performance, lesson completion trends, and learner feedback metrics.'}
           </p>
@@ -394,13 +398,11 @@ export default function FirstGearIntelligence() {
         </div>
       </div>
 
-      {/* Modular Analytics Switcher */}
+      {/* Analytics Switcher: Employee & Fleet Analytics */}
       <div className="flex flex-wrap gap-2">
         {[
-          { key: 'employee' as const, label: 'Employee Performance', active: true },
-          { key: 'learner' as const, label: 'Learner Analytics (Modular)', active: false },
-          { key: 'fleet' as const, label: 'Fleet Analytics (Modular)', active: false },
-          { key: 'financial' as const, label: 'Financial Analytics (Modular)', active: false },
+          { key: 'employee' as const, label: 'Employee Analytics' },
+          { key: 'fleet' as const, label: 'Fleet Analytics' },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -417,16 +419,8 @@ export default function FirstGearIntelligence() {
         ))}
       </div>
 
-      {activeModule !== 'employee' ? (
-        <div className="rounded-2xl border border-[#DFB6B2] bg-[#FBE4D8]/40 p-8 text-center">
-          <BarChart3 className="mx-auto h-10 w-10 text-[#522B5B]" />
-          <h2 className="mt-3 text-lg font-bold text-[#190019]">
-            Modular Analytics Slot Ready
-          </h2>
-          <p className="mx-auto mt-1 max-w-lg text-sm text-[#522B5B]">
-            FirstGear Intelligence is architected for modular expansion. Employee Performance Analytics is active on live PostgreSQL data; this module can be plugged in without refactoring the shell.
-          </p>
-        </div>
+      {activeModule === 'fleet' ? (
+        <FleetAnalyticsView />
       ) : (
         <>
           {/* Filters */}

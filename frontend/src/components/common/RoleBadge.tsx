@@ -9,7 +9,7 @@ export default function RoleBadge({ role }: RoleBadgeProps) {
   const info = ROLE_META[role];
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${info.badgeClass}`}
+      className={`inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-semibold tracking-wide shadow-xs ${info.badgeClass}`}
     >
       {info.label}
     </span>

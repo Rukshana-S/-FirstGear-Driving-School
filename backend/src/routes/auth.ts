@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
+import { env } from '../config/env';
 import { requireAuth, signAuthToken } from '../middleware/auth';
 import { HttpError } from '../middleware/errorHandler';
 import { hashSetupToken } from '../services/passwordSetupService';
@@ -44,6 +45,65 @@ router.post('/login', async (req, res, next) => {
     const passwordMatches = await bcrypt.compare(parsed.password, user.password_hash);
     if (!passwordMatches) {
       throw new HttpError(401, 'Invalid email or password.');
+    }
+
+    const token = signAuthToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      name: user.name,
+    });
+
+    res.json({
+      success: true,
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        role: user.role,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const DEMO_EMAIL_BY_ROLE: Record<Role, string> = {
+  admin: 'admin@firstgear.com',
+  staff: 'staff@firstgear.com',
+  instructor: 'david.miller@firstgear.com',
+  learner: 'priya.sharma@firstgear.com',
+};
+
+const demoLoginSchema = z.object({
+  role: z.enum(['admin', 'staff', 'instructor', 'learner']),
+});
+
+router.post('/demo-login', async (req, res, next) => {
+  try {
+    if (!env.demoLoginEnabled) {
+      throw new HttpError(403, 'Demo login is disabled in this environment.');
+    }
+
+    const parsed = demoLoginSchema.parse(req.body);
+    const demoEmail = DEMO_EMAIL_BY_ROLE[parsed.role];
+
+    const result = await query<Omit<DbUserRow, 'password_hash'>>(
+      `SELECT id, name, email, role, phone, status
+       FROM users
+       WHERE LOWER(email) = $1 AND role = $2
+       LIMIT 1`,
+      [demoEmail.toLowerCase(), parsed.role]
+    );
+
+    const user = result.rows[0];
+    if (!user) {
+      throw new HttpError(404, `Configured ${parsed.role} demo account was not found.`);
+    }
+    if (user.status !== 'Active') {
+      throw new HttpError(403, `Configured ${parsed.role} demo account is inactive.`);
     }
 
     const token = signAuthToken({

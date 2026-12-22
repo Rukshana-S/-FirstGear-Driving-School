@@ -12,7 +12,10 @@
     "migrate": "tsx src/scripts/migrate.ts",
     "seed": "tsx src/scripts/seed.ts",
     "seed:mock": "tsx src/scripts/migrateMockData.ts",
-    "seed:review": "tsx src/scripts/seedReviewData.ts"
+    "seed:review": "tsx src/scripts/seedReviewData.ts",
+    "seed:scale": "tsx src/scripts/seedScaleData.ts",
+    "seed:fleet": "tsx src/scripts/seedFleetAnalyticsData.ts",
+    "seed:per-table": "tsx src/scripts/seedPerTableScale.ts"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -34,7 +34,8 @@ import {
   loadInstructors,
   loadLearners,
 } from '../data/firstgearStore';
-import type { InstructorRecord } from '../types/admin';
+import { firstgearApi, getAuthToken } from '../services/apiClient';
+import type { BookingRecord, InstructorRecord, LearnerRecord } from '../types/admin';
 
 const WEEK_SLOTS = [
   { hour: 8, label: '08:00 – 09:00', period: 'Morning' as const },
@@ -108,16 +109,173 @@ export default function LearnerAssignment() {
   const { user } = useAuth();
   const today = getTodayDateStr();
 
-  const learners = useMemo(() => loadLearners(), []);
-  const bookings = useMemo(() => loadBookings(), []);
-  const instructors = useMemo(() => loadInstructorsWithCourse(), []);
+  const [learners, setLearners] = useState<LearnerRecord[]>(() => loadLearners());
+  const [bookings, setBookings] = useState<BookingRecord[]>(() => loadBookings());
+  const [instructors, setInstructors] = useState<InstructorRecord[]>(() =>
+    loadInstructorsWithCourse()
+  );
   const prefsMap = useMemo(() => loadLearnerPrefsMap(), []);
   const learnerAttendance = useMemo(() => loadLearnerAttendance(), []);
   const [assignmentsMap, setAssignmentsMap] = useState<
     Record<string, PrimaryInstructorAssignment>
   >(loadLearnerAssignmentsMap);
 
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let active = true;
+    Promise.all([
+      firstgearApi.learners.list(),
+      firstgearApi.instructors.list(),
+      firstgearApi.bookings.list(),
+    ])
+      .then(([lrnRows, insRows, bkgRows]) => {
+        if (!active) return;
+        const mappedIns: InstructorRecord[] = (Array.isArray(insRows) ? insRows : []).map(
+          (raw, idx) => {
+            const r = raw as Record<string, unknown>;
+            const rawCourses = Array.isArray(r.courses) ? r.courses.map(String) : [];
+            return {
+              id: String(r.id),
+              name: String(r.name || ''),
+              email: String(r.email || ''),
+              phone: String(r.phone || ''),
+              gender: (String(r.gender || 'Other') as InstructorRecord['gender']),
+              licenceNumber: String(r.licence_number || ''),
+              courses:
+                rawCourses.length > 0
+                  ? rawCourses
+                  : [['Car Learner', 'Two-Wheeler', 'Car + Licence', 'Refresher'][idx % 4]],
+              availabilityDays: Array.isArray(r.availability_days)
+                ? r.availability_days.map(String)
+                : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+              status: (String(r.status || 'Active') as InstructorRecord['status']),
+              transmission: 'Manual',
+              workingHours: '08:00 - 17:00',
+              assignedLearners: [],
+              lessonsThisMonth: Number(r.lessons_count ?? 0),
+              lessonHistory: [],
+              activityHistory: [],
+              lessonsCount: Number(r.lessons_count ?? 0),
+              attendanceRate: `${Number(r.computed_attendance_rate ?? 0)}%`,
+            };
+          }
+        );
+
+        const SHORT_TO_FULL_DAY: Record<string, string> = {
+          Mon: 'Monday',
+          Tue: 'Tuesday',
+          Wed: 'Wednesday',
+          Thu: 'Thursday',
+          Fri: 'Friday',
+          Sat: 'Saturday',
+          Sun: 'Sunday',
+        };
+
+        const mappedLrn: LearnerRecord[] = (Array.isArray(lrnRows) ? lrnRows : []).map(
+          (raw) => {
+            const r = raw as Record<string, unknown>;
+            const rawPrefs =
+              r.training_preferences && typeof r.training_preferences === 'object'
+                ? (r.training_preferences as Record<string, unknown>)
+                : null;
+            const prefDays = Array.isArray(rawPrefs?.preferredDays)
+              ? rawPrefs.preferredDays.map((d) => SHORT_TO_FULL_DAY[String(d)] || String(d))
+              : [];
+            const prefPeriods = Array.isArray(rawPrefs?.preferredTimePeriods)
+              ? rawPrefs.preferredTimePeriods.map(String)
+              : rawPrefs?.preferredTimeSlot
+              ? [String(rawPrefs.preferredTimeSlot)]
+              : [];
+            const lessonsPerWeek = Number(rawPrefs?.lessonsPerWeek ?? 0);
+
+            return {
+              id: String(r.id),
+              name: String(r.name || ''),
+              email: String(r.email || ''),
+              phone: String(r.phone || ''),
+              address: String(r.address || ''),
+              courseName: String(r.course_name || 'Car Learner'),
+              enrolledDate: String(r.enrolled_date || '').slice(0, 10),
+              lessonsCompleted: Number(r.lessons_completed ?? 0),
+              totalLessons: Number(r.total_lessons ?? 0),
+              totalFee: Number(r.total_fee ?? 0),
+              amountPaid: Number(r.amount_paid ?? 0),
+              paymentStatus: (String(r.payment_status || 'Pending') as LearnerRecord['paymentStatus']),
+              trainingAccess: (String(r.training_access || 'Allowed') as LearnerRecord['trainingAccess']),
+              licenceStatus: (String(r.licence_status || 'Not Applied') as LearnerRecord['licenceStatus']),
+              accountStatus: (String(r.account_status || 'Active') as LearnerRecord['accountStatus']),
+              emergencyContact: {
+                name: String(r.emergency_contact_name || ''),
+                relation: String(r.emergency_contact_relation || ''),
+                phone: String(r.emergency_contact_phone || ''),
+              },
+              trainingPermissionManualOverride: Boolean(r.training_permission_manual_override),
+              licenceNumber: String(r.licence_number || ''),
+              testDate: r.test_date ? String(r.test_date).slice(0, 10) : '',
+              documents: [],
+              lessonHistory: [],
+              activityHistory: [],
+              primaryInstructorId: r.primary_instructor_id ? String(r.primary_instructor_id) : undefined,
+              trainingPreferences:
+                prefDays.length > 0 || prefPeriods.length > 0 || lessonsPerWeek > 0
+                  ? {
+                      preferredDays: (prefDays.length > 0 ? prefDays : ['Monday', 'Wednesday', 'Friday']) as NonNullable<LearnerRecord['trainingPreferences']>['preferredDays'],
+                      preferredTimePeriods: (prefPeriods.length > 0 ? prefPeriods : ['Morning']) as NonNullable<LearnerRecord['trainingPreferences']>['preferredTimePeriods'],
+                      lessonsPerWeek: lessonsPerWeek > 0 ? lessonsPerWeek : 3,
+                    }
+                  : undefined,
+            };
+          }
+        );
+
+        const mappedBkg: BookingRecord[] = (Array.isArray(bkgRows) ? bkgRows : []).map(
+          (raw) => {
+            const r = raw as Record<string, unknown>;
+            return {
+              id: String(r.id),
+              learnerName: String(r.learner_name || ''),
+              instructorName: String(r.instructor_name || ''),
+              lessonType: String(r.lesson_type || ''),
+              vehicleLabel: String(r.vehicle_model || r.vehicle_registration || ''),
+              date: String(r.booking_date || '').slice(0, 10),
+              time: String(r.start_time || '').slice(0, 5),
+              status: (String(r.status || 'Scheduled') as BookingRecord['status']),
+            };
+          }
+        );
+
+        if (mappedIns.length > 0) setInstructors(mappedIns);
+        if (mappedLrn.length > 0) setLearners(mappedLrn);
+        setBookings(mappedBkg);
+
+        const nextMap: Record<string, PrimaryInstructorAssignment> = {
+          ...loadLearnerAssignmentsMap(),
+        };
+        for (const l of mappedLrn) {
+          if (l.primaryInstructorId) {
+            const ins = mappedIns.find((i) => i.id === l.primaryInstructorId);
+            if (ins) {
+              nextMap[l.id] = {
+                instructorId: ins.id,
+                instructorName: ins.name,
+                assignedAt: today,
+                assignedBy: 'Staff',
+              };
+            }
+          }
+        }
+        setAssignmentsMap(nextMap);
+      })
+      .catch(() => {
+        // Keep localStorage fallback if backend unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [today]);
+
   const [learnerSearch, setLearnerSearch] = useState('');
+  const [instructorSearch, setInstructorSearch] = useState('');
   const [selectedLearnerId, setSelectedLearnerId] = useState<string>(
     () => learners[0]?.id || ''
   );
@@ -130,6 +288,7 @@ export default function LearnerAssignment() {
   const [confirmInstructor, setConfirmInstructor] =
     useState<InstructorRecord | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const scheduleSectionRef = useRef<HTMLElement | null>(null);
 
   const filteredLearners = useMemo(() => {
     const q = learnerSearch.trim().toLowerCase();
@@ -170,10 +329,22 @@ export default function LearnerAssignment() {
     });
   }, [today, weekOffset]);
 
+  const filteredInstructors = useMemo(() => {
+    const q = instructorSearch.trim().toLowerCase();
+    if (!q) return instructors;
+    return instructors.filter(
+      (ins) =>
+        ins.name.toLowerCase().includes(q) ||
+        (ins.courses?.[0] || '').toLowerCase().includes(q)
+    );
+  }, [instructorSearch, instructors]);
+
   const calendarInstructor = useMemo(
     () =>
-      instructors.find((i) => i.id === calendarInstructorId) || instructors[0],
-    [instructors, calendarInstructorId]
+      filteredInstructors.find((i) => i.id === calendarInstructorId) ||
+      filteredInstructors[0] ||
+      instructors[0],
+    [filteredInstructors, instructors, calendarInstructorId]
   );
 
   const getSlotState = (
@@ -292,8 +463,24 @@ export default function LearnerAssignment() {
     currentPrimary,
   ]);
 
-  const handleConfirmAssign = () => {
+  const handleConfirmAssign = async () => {
     if (!selectedLearner || !confirmInstructor) return;
+    if (getAuthToken() && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(selectedLearner.id)) {
+      try {
+        await firstgearApi.learners.update(selectedLearner.id, {
+          primaryInstructorId: confirmInstructor.id,
+        });
+      } catch (err) {
+        setToast(
+          err instanceof Error
+            ? `Failed to save assignment: ${err.message}`
+            : 'Failed to save assignment to PostgreSQL.'
+        );
+        window.setTimeout(() => setToast(null), 5000);
+        return;
+      }
+    }
+
     const assignment: PrimaryInstructorAssignment = {
       instructorId: confirmInstructor.id,
       instructorName: confirmInstructor.name,
@@ -338,7 +525,7 @@ export default function LearnerAssignment() {
       {toast && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toast} (Mock frontend state)</span>
+          <span>{toast}</span>
         </div>
       )}
 
@@ -383,7 +570,19 @@ export default function LearnerAssignment() {
               <input
                 type="text"
                 value={learnerSearch}
-                onChange={(e) => setLearnerSearch(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLearnerSearch(val);
+                  const q = val.trim().toLowerCase();
+                  if (q) {
+                    const first = learners.find(
+                      (l) =>
+                        l.name.toLowerCase().includes(q) ||
+                        l.id.toLowerCase().includes(q)
+                    );
+                    if (first) setSelectedLearnerId(first.id);
+                  }
+                }}
                 placeholder="Search learner..."
                 className="w-full rounded-xl border border-[#2D3A47]/15 bg-[#FFF7E6]/50 py-1.5 pl-8 pr-3 text-xs text-[#2D3A47] focus:border-[#B46A72] focus:bg-white focus:outline-none"
               />
@@ -480,7 +679,10 @@ export default function LearnerAssignment() {
         </section>
 
         {/* RIGHT PANEL: Instructor Availability */}
-        <section className="lg:col-span-8 rounded-2xl border border-[#2D3A47]/12 bg-white p-5 shadow-xs space-y-4">
+        <section
+          ref={scheduleSectionRef}
+          className="lg:col-span-8 rounded-2xl border border-[#2D3A47]/12 bg-white p-5 shadow-xs space-y-4 scroll-mt-4"
+        >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold text-[#2D3A47]">
@@ -540,7 +742,29 @@ export default function LearnerAssignment() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#2D3A47]/55" />
+                <input
+                  type="text"
+                  value={instructorSearch}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setInstructorSearch(val);
+                    const q = val.trim().toLowerCase();
+                    if (q) {
+                      const first = instructors.find(
+                        (ins) =>
+                          ins.name.toLowerCase().includes(q) ||
+                          (ins.courses?.[0] || '').toLowerCase().includes(q)
+                      );
+                      if (first) setCalendarInstructorId(first.id);
+                    }
+                  }}
+                  placeholder="Search instructor..."
+                  className="w-44 rounded-xl border border-[#2D3A47]/15 bg-[#FFF7E6]/50 py-1.5 pl-8 pr-3 text-xs text-[#2D3A47] focus:border-[#B46A72] focus:bg-white focus:outline-none"
+                />
+              </div>
               <span className="font-bold text-[#2D3A47]">Instructor:</span>
               <select
                 value={calendarInstructor?.id || ''}
@@ -548,7 +772,7 @@ export default function LearnerAssignment() {
                 aria-label="Select instructor for schedule"
                 className="rounded-xl border border-[#2D3A47]/15 bg-white px-3 py-1.5 text-xs font-semibold text-[#2D3A47] focus:border-[#B46A72] focus:outline-none"
               >
-                {instructors.map((ins) => (
+                {filteredInstructors.map((ins) => (
                   <option key={ins.id} value={ins.id}>
                     {ins.name} ({ins.courses?.[0] || 'Car Learner'})
                   </option>
@@ -638,7 +862,16 @@ export default function LearnerAssignment() {
           </div>
         ) : (
           <div className="space-y-3">
-            {recommendedInstructors.map((item) => (
+            {recommendedInstructors
+              .filter((item) => {
+                const q = instructorSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  item.instructor.name.toLowerCase().includes(q) ||
+                  item.assignedCourse.toLowerCase().includes(q)
+                );
+              })
+              .map((item) => (
               <div
                 key={item.instructor.id}
                 className="flex flex-col gap-3 rounded-2xl border border-[#A8B58A]/50 bg-[#A8B58A]/10 p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -674,10 +907,23 @@ export default function LearnerAssignment() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setCalendarInstructorId(item.instructor.id)}
-                    className="rounded-xl border border-[#2D3A47]/15 bg-white px-3 py-2 text-xs font-semibold text-[#2D3A47] hover:border-[#B46A72] cursor-pointer"
+                    onClick={() => {
+                      setInstructorSearch('');
+                      setCalendarInstructorId(item.instructor.id);
+                      scheduleSectionRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+                      calendarInstructor?.id === item.instructor.id
+                        ? 'border-[#2D3A47] bg-[#2D3A47] text-white'
+                        : 'border-[#2D3A47]/15 bg-white text-[#2D3A47] hover:border-[#B46A72]'
+                    }`}
                   >
-                    View Schedule
+                    {calendarInstructor?.id === item.instructor.id
+                      ? 'Viewing Schedule'
+                      : 'View Schedule'}
                   </button>
                   <button
                     type="button"

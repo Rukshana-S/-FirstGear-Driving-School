@@ -43,6 +43,7 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   hasAdminAccount: boolean;
   login: (email: string, password: string) => Promise<User>;
+  demoLogin: (role: Role) => Promise<User>;
   logout: () => void;
   registerAdmin: (input: RegisterAdminInput) => Promise<User>;
   registerLearner: (input: RegisterLearnerInput) => Promise<User>;

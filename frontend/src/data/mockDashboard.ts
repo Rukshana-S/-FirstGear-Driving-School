@@ -30,7 +30,7 @@ export const ADMIN_DASHBOARD_STATS: DashboardStat[] = [
   {
     id: 'pending-payments',
     label: 'Pending Payments',
-    value: '$3,420',
+    value: '₹3,420',
     detail: '9 invoices awaiting payment',
     iconKey: 'payments',
   },
@@ -68,7 +68,7 @@ export const ADMIN_RECENT_ACTIVITY: RecentActivityItem[] = [
   {
     id: 'act-3',
     title: 'Payment recorded',
-    description: 'Received $450 installment from Sophia Chen via card.',
+    description: 'Received ₹450 installment from Sophia Chen via card.',
     timestamp: '2 hours ago',
     category: 'payment',
   },
@@ -159,7 +159,7 @@ export const STAFF_DASHBOARD_STATS: DashboardStat[] = [
   {
     id: 'staff-pending-payments',
     label: 'Pending Payments',
-    value: '$3,420',
+    value: '₹3,420',
     detail: '9 learner invoices open',
     iconKey: 'payments',
   },
@@ -197,7 +197,7 @@ export const STAFF_OFFICE_ACTIVITIES: RecentActivityItem[] = [
   {
     id: 'off-1',
     title: 'Front-desk payment recorded',
-    description: 'Logged $450 card installment for Sophia Chen.',
+    description: 'Logged ₹450 card installment for Sophia Chen.',
     timestamp: '25 mins ago',
     category: 'payment',
   },

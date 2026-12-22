@@ -224,6 +224,71 @@ test('Analytics API authentication, RBAC, instructor isolation, date filter, and
       );
       assert.equal(crossRes.status, 403);
     }
+
+    // 6. Modules list contains ONLY employee-performance & fleet-analytics
+    const modRes = await fetch(`${baseUrl}/analytics/modules`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(modRes.status, 200);
+    const modJson = (await modRes.json()) as { data: Array<{ key: string }> };
+    assert.deepEqual(
+      modJson.data.map((m) => m.key),
+      ['employee-performance', 'fleet-analytics']
+    );
+
+    // 7. Fleet Analytics RBAC + Financial Reconciliation + Vehicle Details
+    const lrnFleet = await fetch(`${baseUrl}/analytics/fleet`, {
+      headers: { Authorization: `Bearer ${learnerToken}` },
+    });
+    assert.equal(lrnFleet.status, 403);
+
+    const insFleet = await fetch(`${baseUrl}/analytics/fleet`, {
+      headers: { Authorization: `Bearer ${insToken}` },
+    });
+    assert.equal(insFleet.status, 403);
+
+    const fleetRes = await fetch(`${baseUrl}/analytics/fleet`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(fleetRes.status, 200);
+    const fleetJson = (await fleetRes.json()) as {
+      data: {
+        overview: {
+          totalVehicles: number;
+          totalFleetRevenue: number;
+          totalMaintenanceExpenditure: number;
+          netContribution: number;
+        };
+        vehicles: Array<{
+          vehicleId: string;
+          revenueGenerated: number;
+          maintenanceExpenditure: number;
+          netContribution: number;
+        }>;
+        expiryAlerts: Array<{ remainingDays: number; severity: string }>;
+      };
+    };
+    assert.ok(fleetJson.data.overview.totalVehicles >= 10);
+    assert.ok(fleetJson.data.expiryAlerts.length > 0);
+
+    const sumRev = fleetJson.data.vehicles.reduce((s, v) => s + v.revenueGenerated, 0);
+    const sumMaint = fleetJson.data.vehicles.reduce((s, v) => s + v.maintenanceExpenditure, 0);
+    assert.ok(Math.abs(fleetJson.data.overview.totalFleetRevenue - sumRev) < 0.05);
+    assert.ok(Math.abs(fleetJson.data.overview.totalMaintenanceExpenditure - sumMaint) < 0.05);
+    assert.ok(
+      Math.abs(
+        fleetJson.data.overview.netContribution -
+          (fleetJson.data.overview.totalFleetRevenue -
+            fleetJson.data.overview.totalMaintenanceExpenditure)
+      ) < 0.05
+    );
+
+    const firstVehicleId = fleetJson.data.vehicles[0]?.vehicleId;
+    assert.ok(firstVehicleId);
+    const vehDetRes = await fetch(`${baseUrl}/analytics/fleet/vehicles/${firstVehicleId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(vehDetRes.status, 200);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await closeDatabase();

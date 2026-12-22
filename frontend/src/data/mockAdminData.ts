@@ -88,7 +88,7 @@ export const MOCK_LEARNERS: LearnerRecord[] = [
       { name: 'Medical Vision Form', verified: false },
     ],
     activityHistory: [
-      { id: 'la-4', date: '2026-12-10', action: 'Full payment ($820) recorded', actor: 'Marcus Reid' },
+      { id: 'la-4', date: '2026-12-10', action: 'Full payment (₹820) recorded', actor: 'Marcus Reid' },
       { id: 'la-5', date: '2026-09-02', action: 'Enrolled in Car + Licence', actor: 'Elena Vance' },
     ],
   },
@@ -373,8 +373,8 @@ export const MOCK_VEHICLES: VehicleRecord[] = [
     insuranceExpiry: '2027-06-30',
     lastServiceDate: '2026-11-12',
     maintenanceRecords: [
-      { id: 'm-1', date: '2026-11-12', summary: 'Brake pad replacement & dual-pedal check', cost: '$320' },
-      { id: 'm-2', date: '2026-08-05', summary: 'Scheduled 40,000 km oil & filter service', cost: '$180' },
+      { id: 'm-1', date: '2026-11-12', summary: 'Brake pad replacement & dual-pedal check', cost: '₹320' },
+      { id: 'm-2', date: '2026-08-05', summary: 'Scheduled 40,000 km oil & filter service', cost: '₹180' },
     ],
   },
   {
@@ -387,7 +387,7 @@ export const MOCK_VEHICLES: VehicleRecord[] = [
     insuranceExpiry: '2027-08-15',
     lastServiceDate: '2026-12-01',
     maintenanceRecords: [
-      { id: 'm-3', date: '2026-12-01', summary: 'Routine safety inspection & tire rotation', cost: '$140' },
+      { id: 'm-3', date: '2026-12-01', summary: 'Routine safety inspection & tire rotation', cost: '₹140' },
     ],
   },
   {
@@ -400,7 +400,7 @@ export const MOCK_VEHICLES: VehicleRecord[] = [
     insuranceExpiry: '2027-04-20',
     lastServiceDate: '2026-10-22',
     maintenanceRecords: [
-      { id: 'm-4', date: '2026-10-22', summary: 'Clutch calibration & alignment', cost: '$260' },
+      { id: 'm-4', date: '2026-10-22', summary: 'Clutch calibration & alignment', cost: '₹260' },
     ],
   },
   {
@@ -413,7 +413,7 @@ export const MOCK_VEHICLES: VehicleRecord[] = [
     insuranceExpiry: '2027-03-10',
     lastServiceDate: '2026-12-18',
     maintenanceRecords: [
-      { id: 'm-5', date: '2026-12-18', summary: '60,000 km major service in progress', cost: '$490' },
+      { id: 'm-5', date: '2026-12-18', summary: '60,000 km major service in progress', cost: '₹490' },
     ],
   },
 ];

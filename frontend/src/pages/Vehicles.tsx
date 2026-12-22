@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Pencil, Plus, Wrench } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
@@ -132,7 +132,7 @@ export default function Vehicles() {
       id: `m-${Date.now()}`,
       date: new Date().toISOString().slice(0, 10),
       summary: newMaintSummary.trim(),
-      cost: newMaintCost.trim() || '$0',
+      cost: newMaintCost.trim() || '₹0',
     };
 
     setVehicles((prev) =>
@@ -460,7 +460,7 @@ export default function Vehicles() {
               />
               <input
                 type="text"
-                placeholder="Cost (e.g. $150)"
+                placeholder="Cost (e.g. ₹150)"
                 value={newMaintCost}
                 onChange={(e) => setNewMaintCost(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm sm:w-28 focus:border-[#B46A72] focus:outline-none"

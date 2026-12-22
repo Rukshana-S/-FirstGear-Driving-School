@@ -55,9 +55,77 @@ export default function InstructorAttendanceView() {
   const isPastDate = selectedDate < today;
   const isFutureDate = selectedDate > today;
 
+  const [dbInstructor, setDbInstructor] = useState<{
+    id: string;
+    courses: string[];
+  } | null>(null);
+  const [dbLearners, setDbLearners] = useState<Array<Record<string, unknown>>>([]);
+  const [dbBookings, setDbBookings] = useState<Array<Record<string, unknown>>>([]);
+
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let active = true;
+    Promise.all([
+      firstgearApi.instructors.me(),
+      firstgearApi.learners.list(),
+      firstgearApi.bookings.list(),
+      firstgearApi.attendance.list(),
+    ])
+      .then(([meRes, lrnRows, bkgRows, attRows]) => {
+        if (!active) return;
+        if (meRes && typeof meRes === 'object') {
+          setDbInstructor({
+            id: String(meRes.id || ''),
+            courses: Array.isArray(meRes.courses) ? meRes.courses.map(String) : [],
+          });
+        }
+        if (Array.isArray(lrnRows)) {
+          setDbLearners(lrnRows as Array<Record<string, unknown>>);
+        }
+        if (Array.isArray(bkgRows)) {
+          setDbBookings(bkgRows as Array<Record<string, unknown>>);
+        }
+        if (Array.isArray(attRows)) {
+          const mappedAtt: LearnerAttendanceRecord[] = (
+            attRows as Array<Record<string, unknown>>
+          ).map((a) => ({
+            id: String(a.id),
+            bookingId: a.booking_id ? String(a.booking_id) : `allocated-${String(a.learner_id || '')}`,
+            learnerId: String(a.learner_id || ''),
+            learnerName: String(a.learner_name || 'Learner'),
+            instructorId: String(a.instructor_id || meRes?.id || instructorId),
+            courseName: String(a.course_name || ''),
+            lessonTime: '',
+            vehicleLabel: '',
+            attendanceDate: String(a.attendance_date || '').slice(0, 10),
+            status: (String(a.status || 'PRESENT') as AttendanceStatusChoice),
+            checkInTime: String(a.check_in_time || '09:00'),
+            remarks: a.remarks ? String(a.remarks) : undefined,
+          }));
+          if (mappedAtt.length > 0) {
+            setRecords(mappedAtt);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep fallback store if API unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [instructorId]);
+
+  const effectiveInstructorId = dbInstructor?.id || instructorId;
+
   // Enforce: instructor sees ONLY their single assigned course
   const assignedCourse = useMemo(() => {
     const allCourses = getCourseHistoryList();
+    if (dbInstructor?.courses?.[0]) {
+      const match = allCourses.find(
+        (c) => c.name.toLowerCase() === dbInstructor.courses[0].toLowerCase()
+      );
+      if (match) return match;
+    }
     const override = getInstructorAssignedCourseNames(
       instructorId,
       user?.email
@@ -69,14 +137,71 @@ export default function InstructorAttendanceView() {
         (e.id === instructorId ||
           e.name.toLowerCase() === (user?.name || '').toLowerCase())
     );
-    const singleName = override?.[0] || dirEntry?.courses?.[0] || null;
+    const singleName = override?.[0] || dirEntry?.courses?.[0] || allCourses[0]?.name || null;
     if (!singleName) return null;
     return allCourses.find((c) => c.name === singleName) || null;
-  }, [instructorId, user?.email, user?.name]);
+  }, [dbInstructor, instructorId, user?.email, user?.name]);
 
-  // Actual scheduled bookings for this instructor, date, and assigned course
+  // Actual scheduled bookings + allocated learners for this instructor, date, and assigned course
   const scheduledLessons = useMemo<LessonGroup[]>(() => {
     if (!assignedCourse) return [];
+
+    if (getAuthToken() && (dbBookings.length > 0 || dbLearners.length > 0)) {
+      const grouped = new Map<string, ScheduledLearnerSlot[]>();
+      const seenLearnerIds = new Set<string>();
+
+      for (const raw of dbBookings) {
+        const bDate = String(raw.booking_date || '').slice(0, 10);
+        const status = String(raw.status || '');
+        if (bDate !== selectedDate || status === 'Cancelled') continue;
+        const lrnId = String(raw.learner_id || '');
+        seenLearnerIds.add(lrnId);
+        const timeLabel = `${String(raw.start_time || '09:00').slice(0, 5)} – ${String(raw.end_time || '10:00').slice(0, 5)}`;
+        const key = `${timeLabel}::${assignedCourse.name}`;
+        const list = grouped.get(key) || [];
+        list.push({
+          bookingId: String(raw.id),
+          learnerId: lrnId,
+          learnerName: String(raw.learner_name || 'Learner'),
+          courseName: assignedCourse.name,
+          lessonTime: timeLabel,
+          vehicleLabel: String(raw.vehicle_model || raw.vehicle_registration || 'School Vehicle'),
+          instructorId: effectiveInstructorId,
+          attendanceDate: selectedDate,
+        });
+        grouped.set(key, list);
+      }
+
+      // Include learners explicitly allocated to this instructor via Staff Learner Assignment
+      for (const rawLrn of dbLearners) {
+        const lrnId = String(rawLrn.id || '');
+        if (!lrnId || seenLearnerIds.has(lrnId)) continue;
+        const primaryInsId = rawLrn.primary_instructor_id ? String(rawLrn.primary_instructor_id) : '';
+        if (dbInstructor?.id && primaryInsId !== dbInstructor.id) continue;
+        const slotLabel = String(rawLrn.preferred_time_slot || 'Allocated Students');
+        const key = `${slotLabel}::${assignedCourse.name}`;
+        const list = grouped.get(key) || [];
+        list.push({
+          bookingId: `allocated-${lrnId}`,
+          learnerId: lrnId,
+          learnerName: String(rawLrn.name || 'Learner'),
+          courseName: String(rawLrn.course_name || assignedCourse.name),
+          lessonTime: slotLabel,
+          vehicleLabel: 'Allocated Student',
+          instructorId: effectiveInstructorId,
+          attendanceDate: selectedDate,
+        });
+        grouped.set(key, list);
+      }
+
+      return Array.from(grouped.entries()).map(([key, bookings]) => ({
+        lessonKey: key,
+        lessonTime: bookings[0].lessonTime,
+        courseName: assignedCourse.name,
+        bookings,
+      }));
+    }
+
     const rawSlots = getInstructorScheduledSlotsForDate(
       instructorId,
       selectedDate
@@ -102,7 +227,7 @@ export default function InstructorAttendanceView() {
       courseName: assignedCourse.name,
       bookings,
     }));
-  }, [assignedCourse, instructorId, selectedDate]);
+  }, [assignedCourse, dbBookings, dbInstructor, dbLearners, effectiveInstructorId, instructorId, selectedDate]);
 
   const [selectedLessonKey, setSelectedLessonKey] = useState<string>('');
 
@@ -222,19 +347,21 @@ export default function InstructorAttendanceView() {
     if (!assignedCourse || !selectedLesson) return;
 
     if (!isPastDate && !isFutureDate) {
-      // Persist to PostgreSQL for real UUID bookings when authenticated
+      // Persist to PostgreSQL for real UUID learners (with or without a booking UUID)
       if (getAuthToken()) {
         const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
-        const dbBookings = selectedLesson.bookings.filter(
-          (b) => uuidPattern.test(b.bookingId) && uuidPattern.test(b.learnerId)
+        const dbTargets = selectedLesson.bookings.filter((b) =>
+          uuidPattern.test(b.learnerId)
         );
-        if (dbBookings.length > 0) {
+        if (dbTargets.length > 0) {
           await Promise.allSettled(
-            dbBookings.map((b) =>
+            dbTargets.map((b) =>
               firstgearApi.attendance.create({
-                bookingId: b.bookingId,
+                bookingId: uuidPattern.test(b.bookingId) ? b.bookingId : null,
                 learnerId: b.learnerId,
-                instructorId: uuidPattern.test(instructorId) ? instructorId : null,
+                instructorId: uuidPattern.test(effectiveInstructorId)
+                  ? effectiveInstructorId
+                  : null,
                 attendanceScope: 'LEARNER',
                 attendanceDate: selectedDate,
                 status: draftStatuses[b.bookingId] || 'PRESENT',

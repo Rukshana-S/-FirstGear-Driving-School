@@ -169,6 +169,22 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return sessionUser;
   };
 
+  const demoLogin = async (role: Role): Promise<User> => {
+    const authResult = await firstgearApi.demoLogin(role);
+    const sessionUser: User = {
+      id: authResult.user.id,
+      name: authResult.user.name,
+      email: authResult.user.email,
+      phone: authResult.user.phone,
+      role: authResult.user.role as Role,
+    };
+    setAuthToken(authResult.token);
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionUser));
+    setUser(sessionUser);
+    void syncFromBackend(sessionUser.role);
+    return sessionUser;
+  };
+
   /**
    * Simulates Admin registration during initial setup or via an authorized invitation.
    * Real persistence and security enforcement require backend integration.
@@ -306,11 +322,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       prev.map((item) =>
         item.id === user.id
           ? {
-              ...item,
-              name: updatedUser.name,
-              email: updatedUser.email,
-              phone: updatedUser.phone,
-            }
+            ...item,
+            name: updatedUser.name,
+            email: updatedUser.email,
+            phone: updatedUser.phone,
+          }
           : item
       )
     );
@@ -342,6 +358,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         isAuthenticated: Boolean(user),
         hasAdminAccount,
         login,
+        demoLogin,
         logout,
         registerAdmin,
         registerLearner,

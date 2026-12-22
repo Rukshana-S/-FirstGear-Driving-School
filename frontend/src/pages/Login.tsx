@@ -10,12 +10,17 @@ import {
   Lock,
   Mail,
 } from 'lucide-react';
-import DrivingIllustration from '../components/auth/DrivingIllustration';
 import BrandLogo from '../components/common/BrandLogo';
-import { ROLE_META } from '../config/roles';
-import { MOCK_AUTH_USERS } from '../data/mockUsers';
+import { ROLE_META, ROLES } from '../config/roles';
 import { useAuth } from '../context/AuthContext';
-import type { MockUser } from '../types/auth';
+import type { Role } from '../types/auth';
+
+const DEMO_ROLES: Role[] = [
+  ROLES.ADMIN,
+  ROLES.STAFF,
+  ROLES.INSTRUCTOR,
+  ROLES.LEARNER,
+];
 
 interface FieldErrors {
   email?: string;
@@ -23,7 +28,7 @@ interface FieldErrors {
 }
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -32,6 +37,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoLoadingRole, setDemoLoadingRole] = useState<Role | null>(null);
 
   const validate = (): boolean => {
     const nextErrors: FieldErrors = {};
@@ -73,11 +79,25 @@ export default function Login() {
     }
   };
 
-  const fillDemoAccount = (account: MockUser) => {
-    setEmail(account.email);
-    setPassword(account.password);
+  const handleDemoLogin = async (role: Role) => {
+    if (isSubmitting || demoLoadingRole !== null) return;
     setError('');
     setFieldErrors({});
+    setDemoLoadingRole(role);
+    try {
+      const signedInUser = await demoLogin(role);
+      const landingPath =
+        ROLE_META[signedInUser.role]?.defaultPath || '/dashboard';
+      navigate(landingPath, { replace: true });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in with demo account. Please ensure the backend server is running.';
+      setError(message);
+    } finally {
+      setDemoLoadingRole(null);
+    }
   };
 
   return (
@@ -104,11 +124,26 @@ export default function Login() {
           />
         </svg>
 
-        {/* Top Branding + Back to Home */}
+        {/* Top Branding */}
         <div className="relative z-10 flex items-center justify-between gap-4">
           <Link to="/" aria-label="FirstGear Home">
             <BrandLogo size="lg" />
           </Link>
+        </div>
+
+        {/* Center Driving Illustration */}
+        <div className="relative z-10 my-2 flex flex-1 flex-col items-center justify-center lg:pr-10">
+          <img
+            src="/images/login-hero.png"
+            alt="FirstGear Driving School"
+            className="w-full max-w-[620px] xl:max-w-[680px] object-contain drop-shadow-sm"
+          />
+        </div>
+      </div>
+
+      {/* Right Section (~44%): Midnight Lagoon Login Panel */}
+      <div className="relative flex flex-1 flex-col justify-center bg-[#2D3A47] px-6 py-10 sm:px-10 lg:w-[44%] lg:px-12">
+        <div className="mb-6 flex justify-end lg:mb-0 lg:absolute lg:right-12 lg:top-8">
           <Link
             to="/"
             className="inline-flex items-center gap-1.5 rounded-full border border-[#E4DCCB] bg-white px-4 py-2 text-xs font-semibold text-[#2D3A47] hover:bg-[#F7C8D3]/35 transition-colors"
@@ -117,19 +152,6 @@ export default function Login() {
             <span>Back to Home</span>
           </Link>
         </div>
-
-        {/* Center Driving Illustration */}
-        <div className="relative z-10 my-4 flex flex-1 flex-col items-center justify-center lg:pr-12">
-          <DrivingIllustration />
-        </div>
-
-        <div className="relative z-10 flex items-center justify-between text-xs font-medium text-[#374151]">
-          <span>FirstGear Driving School Management System</span>
-        </div>
-      </div>
-
-      {/* Right Section (~44%): Midnight Lagoon Login Panel */}
-      <div className="flex flex-1 flex-col justify-center bg-[#2D3A47] px-6 py-10 sm:px-10 lg:w-[44%] lg:px-12">
         <div className="mx-auto w-full max-w-[380px]">
           <h1 className="text-3xl font-bold tracking-tight text-white">
             Welcome Back
@@ -171,11 +193,10 @@ export default function Login() {
                     }
                   }}
                   placeholder="Enter your email"
-                  className={`block w-full rounded-full border bg-white py-2.5 pl-11 pr-4 text-[15px] text-[#2D3A47] placeholder:text-[#4B5563] focus:outline-none focus:ring-2 transition-colors ${
-                    fieldErrors.email
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/25'
-                      : 'border-white/20 focus:border-[#F7C8D3] focus:ring-[#F7C8D3]/30'
-                  }`}
+                  className={`block w-full rounded-full border bg-white py-2.5 pl-11 pr-4 text-[15px] text-[#2D3A47] placeholder:text-[#4B5563] focus:outline-none focus:ring-2 transition-colors ${fieldErrors.email
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/25'
+                    : 'border-white/20 focus:border-[#F7C8D3] focus:ring-[#F7C8D3]/30'
+                    }`}
                 />
               </div>
               {fieldErrors.email && (
@@ -207,11 +228,10 @@ export default function Login() {
                     }
                   }}
                   placeholder="Enter your password"
-                  className={`block w-full rounded-full border bg-white py-2.5 pl-11 pr-11 text-[15px] text-[#2D3A47] placeholder:text-[#4B5563] focus:outline-none focus:ring-2 transition-colors ${
-                    fieldErrors.password
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/25'
-                      : 'border-white/20 focus:border-[#F7C8D3] focus:ring-[#F7C8D3]/30'
-                  }`}
+                  className={`block w-full rounded-full border bg-white py-2.5 pl-11 pr-11 text-[15px] text-[#2D3A47] placeholder:text-[#4B5563] focus:outline-none focus:ring-2 transition-colors ${fieldErrors.password
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/25'
+                    : 'border-white/20 focus:border-[#F7C8D3] focus:ring-[#F7C8D3]/30'
+                    }`}
                 />
                 <button
                   type="button"
@@ -235,7 +255,7 @@ export default function Login() {
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || demoLoadingRole !== null}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-[#B46A72] px-5 py-3 text-sm font-semibold text-white hover:bg-[#9C565E] focus:outline-none focus:ring-2 focus:ring-[#F7C8D3]/40 disabled:opacity-60 transition-colors cursor-pointer"
             >
               <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>
@@ -243,23 +263,30 @@ export default function Login() {
             </button>
           </form>
 
-          {/* Demo accounts quick-fill */}
+          {/* One-click Demo Accounts */}
           <div className="mt-6 rounded-2xl border border-white/15 bg-white/10 p-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#FFF7E6]/90">
-              Demo Accounts (Click to fill)
+              {demoLoadingRole
+                ? `Signing in as ${ROLE_META[demoLoadingRole]?.label}...`
+                : 'Demo Accounts (One-Click Sign In)'}
             </p>
             <div className="mt-2.5 grid grid-cols-2 gap-2">
-              {MOCK_AUTH_USERS.map((account) => {
-                const meta = ROLE_META[account.role];
+              {DEMO_ROLES.map((role) => {
+                const meta = ROLE_META[role];
+                const isThisLoading = demoLoadingRole === role;
+                const isBusy = isSubmitting || demoLoadingRole !== null;
                 return (
                   <button
-                    key={account.id}
+                    key={role}
                     type="button"
-                    onClick={() => fillDemoAccount(account)}
-                    className="flex items-center justify-between rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-left text-xs text-white hover:bg-[#FFF7E6] hover:text-[#2D3A47] transition-colors cursor-pointer"
+                    disabled={isBusy}
+                    onClick={() => handleDemoLogin(role)}
+                    className="flex items-center justify-between rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-left text-xs text-white hover:bg-[#FFF7E6] hover:text-[#2D3A47] disabled:cursor-not-allowed disabled:opacity-60 transition-colors cursor-pointer"
                   >
                     <span className="font-semibold">{meta?.label}</span>
-                    <span className="text-[11px] opacity-85">Fill</span>
+                    <span className="text-[11px] opacity-85">
+                      {isThisLoading ? 'Signing in...' : 'Sign in'}
+                    </span>
                   </button>
                 );
               })}

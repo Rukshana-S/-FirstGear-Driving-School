@@ -7,6 +7,10 @@ import {
   getEmployeePerformanceAnalytics,
   resolveInstructorIdForUser,
 } from '../services/analyticsService';
+import {
+  getFleetAnalytics,
+  getFleetVehicleDetails,
+} from '../services/fleetAnalyticsService';
 import type { AuthenticatedRequest } from '../types';
 
 const router = Router();
@@ -46,9 +50,7 @@ router.get(
       success: true,
       data: [
         { key: 'employee-performance', label: 'Employee Performance Analytics', status: 'active' },
-        { key: 'learner-analytics', label: 'Learner Analytics', status: 'planned' },
-        { key: 'fleet-analytics', label: 'Fleet Analytics', status: 'planned' },
-        { key: 'financial-analytics', label: 'Financial Analytics', status: 'planned' },
+        { key: 'fleet-analytics', label: 'Fleet Analytics', status: 'active' },
       ],
     });
   }
@@ -144,6 +146,44 @@ router.get(
         'attachment; filename="firstgear-intelligence-report.csv"'
       );
       res.status(200).send(csv);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const fleetQuerySchema = z.object({
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  vehicleType: z.string().optional(),
+  status: z.string().optional(),
+  search: z.string().max(100).optional(),
+  sortBy: z.enum(['revenue', 'maintenance', 'netContribution', 'utilisation', 'bookings', 'reg']).optional(),
+  sortDir: z.enum(['asc', 'desc']).optional(),
+});
+
+router.get(
+  '/fleet',
+  requireRoles('admin', 'staff'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = fleetQuerySchema.parse(req.query);
+      const data = await getFleetAnalytics(parsed);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/fleet/vehicles/:vehicleId',
+  requireRoles('admin', 'staff'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const vehicleId = z.string().uuid().parse(req.params.vehicleId);
+      const data = await getFleetVehicleDetails(vehicleId);
+      res.json({ success: true, data });
     } catch (err) {
       next(err);
     }
